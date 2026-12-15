@@ -1,0 +1,29 @@
+{
+  "name": "solo-ai-company",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "packageManager": "npm@11.17.0",
+  "engines": {
+    "node": "24.19.0",
+    "npm": "11.17.0"
+  },
+  "scripts": {
+    "dev": "umi dev",
+    "lint": "biome lint src/pages src/health.ts src/health.test.mjs src/styles.d.ts .umirc.ts && tsc --noEmit",
+    "test": "node --test src/health.test.mjs",
+    "build": "umi build && node -e \"require('node:fs').renameSync('dist/assets/index.html','dist/index.html')\""
+  },
+  "dependencies": {
+    "antd": "6.6.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.3",
+    "@types/react": "18.3.28",
+    "@types/react-dom": "18.3.7",
+    "typescript": "7.0.2",
+    "umi": "4.7.3"
+  }
+}

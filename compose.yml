@@ -1,0 +1,77 @@
+name: solo-ai-company
+
+x-logs: &logs
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: pgvector/pgvector:1.0.0-pg18-trixie@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
+    restart: unless-stopped
+    logging: *logs
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: db_owner
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}
+    volumes:
+      - database:/var/lib/postgresql
+      - ./deploy/init-runtime.sh:/docker-entrypoint-initdb.d/init-runtime.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "db_owner", "-d", "app"]
+      interval: 5s
+      timeout: 3s
+      retries: 18
+
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-app:local
+    build: .
+    pull_policy: build
+    restart: "no"
+    logging: *logs
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: migrate
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/app
+      SPRING_DATASOURCE_USERNAME: db_owner
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+
+  app:
+    image: ${COMPOSE_PROJECT_NAME}-app:local
+    pull_policy: never
+    restart: unless-stopped
+    logging: *logs
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/app
+      SPRING_DATASOURCE_USERNAME: app_runtime
+      SPRING_DATASOURCE_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    volumes:
+      - files:/app/files
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8080
+          printf 'GET /actuator/health HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          head -n 1 <&3 | grep -q ' 200 '
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  database:
+  files:

@@ -1,0 +1,73 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  color: #162f2c;
+  background: #f4f7f6;
+}
+
+.home {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+}
+
+.panel {
+  box-sizing: border-box;
+  width: min(460px, 92vw);
+  padding: clamp(20px, 5vw, 32px);
+  background: white;
+  border: 1px solid #dfe7e4;
+  border-radius: 18px;
+  box-shadow: 0 12px 48px #0c382b0a;
+}
+
+.panel h1,
+.health,
+.health strong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.panel h1 {
+  margin: 0 0 26px;
+  font-size: clamp(20px, 5vw, 25px);
+  letter-spacing: -0.035em;
+}
+
+.health {
+  justify-content: space-between;
+  border-top: 1px solid #e4ebe9;
+  padding-top: 24px;
+  flex-wrap: wrap;
+}
+
+.health strong {
+  gap: 9px;
+  font-size: 16px;
+}
+
+.health p {
+  margin: 6px 0 0 18px;
+  color: #59706b;
+  font-size: 13px;
+}
+
+.health strong span {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #788b87;
+}
+
+.health strong .ready {
+  background: #13835e;
+}
+
+.health strong .unavailable {
+  background: #be3939;
+}
+
+.health strong .unknown {
+  background: #bc7612;
+}
