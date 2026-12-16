@@ -29,6 +29,8 @@ class PasswordServiceTest {
         PasswordService upgraded = service(AuthSettings.MIN_ITERATIONS + 1);
         assertEquals(1003, assertThrows(AccountException.class,
                 () -> upgraded.verify("alice", minimum.strip(), hash, true, 1003)).code());
+        assertEquals(1003, assertThrows(AccountException.class,
+                () -> upgraded.verify("alice", "🦊".repeat(129), hash, true, 1003)).code());
         upgraded.verify("alice", minimum, hash, true, 1003);
     }
 

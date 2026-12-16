@@ -10,6 +10,7 @@ import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @RestControllerAdvice
 class AccountErrors {
@@ -24,6 +25,11 @@ class AccountErrors {
             MethodArgumentTypeMismatchException.class})
     ResponseEntity<Result<Void>> invalidInput() {
         return accountError(new AccountException(1000));
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    ResponseEntity<Void> missingResource() {
+        return ResponseEntity.notFound().build();
     }
 
     @ExceptionHandler(Exception.class)

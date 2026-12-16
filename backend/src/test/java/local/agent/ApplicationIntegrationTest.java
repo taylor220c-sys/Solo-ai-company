@@ -122,6 +122,7 @@ class ApplicationIntegrationTest {
                     """, health.body(), JSONCompareMode.STRICT);
             assertThat(get(client, base + "/").body()).contains("test-index");
             assertThat(get(client, base + "/assets/probe.txt").body()).contains("test-asset");
+            assertThat(get(client, base + "/assets/missing.js").statusCode()).isEqualTo(404);
             for (var path : new String[] {"/actuator", "/actuator/env", "/actuator/health/liveness",
                     "/actuator/health/readiness", "/api/v1/probe", "/login"}) {
                 assertThat(get(client, base + path).statusCode()).as(path).isEqualTo(403);
@@ -320,10 +321,11 @@ class ApplicationIntegrationTest {
 
     private static void verifyCooldown(AccountBrowser alice, String password) throws Exception {
         alice.refreshToken();
-        var unknown = alice.login("unknown", "wrong");
+        String wrong = UUID.randomUUID().toString();
+        var unknown = alice.login("unknown", wrong);
         unknown.expect(401, 1003);
         for (int attempt = 0; attempt < 3; attempt++) {
-            var failure = alice.login("alice", "wrong");
+            var failure = alice.login("alice", wrong);
             failure.expect(401, 1003);
             assertThat(failure.result()).isEqualTo(unknown.result());
         }

@@ -40,7 +40,7 @@ async function updatePassword(action, username, password) {
 
 test('部署者在终端初始化管理员', () => updatePassword('init-admin', 'stageadmin', initial));
 
-test('管理员首次改密、创建普通账号、停用、恢复和退出', async (t) => {
+test('网页改密、创建账号、停用、恢复、退出及部署者重置密码后登录', async (t) => {
   const { HOME, PATH, CHROMEWEBDRIVER } = process.env;
   const executable = CHROMEWEBDRIVER ? `${CHROMEWEBDRIVER}/chromedriver` : 'chromedriver';
   const driver = spawn(executable, ['--port=0'], {

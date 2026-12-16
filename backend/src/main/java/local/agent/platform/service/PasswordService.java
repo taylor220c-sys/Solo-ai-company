@@ -26,9 +26,13 @@ class PasswordService {
         this.dummy = encode(UUID.randomUUID().toString());
     }
 
-    String encode(String password) {
+    private static boolean validLength(String password) {
         int length = password.codePointCount(0, password.length());
-        if (length < 15 || length > 128) {
+        return length >= 15 && length <= 128;
+    }
+
+    String encode(String password) {
+        if (!validLength(password)) {
             throw new AccountException(1000);
         }
         return compute(() -> FORMAT + "$" + settings.iterations() + "$"
@@ -49,7 +53,7 @@ class PasswordService {
                 if (rounds < AuthSettings.MIN_ITERATIONS || rounds > settings.iterations()) {
                     throw new AccountException(1099);
                 }
-                success = password.codePointCount(0, password.length()) <= 128
+                success = validLength(password)
                         && encoder(rounds).matches(password, parts[2]) && hash != null && active;
                 if (!success) {
                     throw new AccountException(failureCode);
