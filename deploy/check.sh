@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 project="solo-check-$(openssl rand -hex 8)"
-export APP_PORT=0
+export APP_PORT=0 SESSION_COOKIE_SECURE=false
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 APP_DB_PASSWORD=$(openssl rand -hex 24)
 export POSTGRES_PASSWORD APP_DB_PASSWORD
@@ -35,6 +35,8 @@ sql() {
     compose exec -T db psql -X -v ON_ERROR_STOP=1 -U db_owner -d app -Atc "$1"
 }
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='1' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='2' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM platform_user")" == 0 ]]
 [[ "$(sql "SELECT extversion FROM pg_extension WHERE extname='vector'")" == 1.0.0 ]]
 [[ "$(sql "SELECT '[0,0]'::vector <-> '[3,4]'::vector")" == 5 ]]
 
@@ -47,4 +49,7 @@ html=$(curl -fsS --max-time 10 "$base/")
 curl -fsS --max-time 10 "$base${BASH_REMATCH[1]}" -o /dev/null
 [[ "$html" =~ href=\"(/assets/index-[a-zA-Z0-9_-]+\.css)\" ]]
 curl -fsS --max-time 10 "$base${BASH_REMATCH[1]}" -o /dev/null
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    node deploy/check-ui.mjs "$base" "$project"
+fi
 echo 'Compose OK: PostgreSQL, pgvector, Flyway, health, UI and non-root runtime.'

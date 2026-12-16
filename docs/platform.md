@@ -1,6 +1,6 @@
 # 第 1 阶段基础管理设计
 
-**已确认账号管理方式和私人内容的访问范围。第 2 至 4 节是待确认的实现方案。** 本文描述计划交付的行为，当前工程尚未提供这些接口或命令。
+账号初始化和密码重置见[部署说明](../README.md#账号管理)。本文记录第 1 阶段的权限、接口和验收条件。
 
 ## 1. 谁可以做什么
 
@@ -17,12 +17,12 @@
 
 1. **首次部署。** 完成数据库迁移后，部署者通过 [Compose 一次性命令](https://docs.docker.com/reference/cli/docker/compose/run/)复用现有镜像。创建管理员时只允许空用户表，重复执行失败，不能覆盖密码。未创建管理员时不开放网页注册，仍可检查服务健康。
 2. **发放账号。** 管理员在网页输入普通用户的登录名和临时密码，通过独立安全渠道交给本人。本机创建管理员或重置密码也使用临时密码，用[不回显的终端输入](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Console.html#readPassword())，无可用交互终端时中止，不写入命令行、镜像、迁移或日志。重置保留原有角色、停用状态和数据。
-3. **首次登录。** 临时密码建议 24 小时内有效。登录后只能查询当前身份、获取请求令牌、改密和退出。改密需验证当前密码，新密码不能与当前密码相同。成功后清除临时状态，注销当前会话，要求重新登录。过期后只能由部署者重置。
+3. **首次登录。** 临时密码默认 24 小时内有效。登录后只能查询当前身份、获取请求令牌、改密和退出。改密需验证当前密码，新密码不能与当前密码相同。成功后清除临时状态，注销当前会话，要求重新登录。过期后只能由部署者重置。
 4. **撤销访问。** 登录时记录用户 ID 和账号版本。每次受保护请求按主键核对启用状态、版本和临时期限。停用、恢复、改密和重置均在同一短事务内更新账号并递增版本。已提交的变更从下一次请求生效，所有设备的旧会话失效，恢复账号也不能恢复旧会话。普通退出只注销当前会话。应用重启后重新登录。
 
 采用现有 Spring Security 的[表单认证](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/form.html)和[服务端会话](https://docs.spring.io/spring-security/reference/servlet/authentication/session-management.html)。登录成功更换会话标识。浏览器仅以 Cookie 携带会话标识，设置 `HttpOnly` 和 `SameSite=Lax`。保留本机回环地址开发方式，团队联网使用须先启用 HTTPS 和 `Secure`。不将密码、密码哈希或用户实体放入会话。[会话安全依据](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
 
-密码按 Unicode 码点计，建议 15–128 个字符，保留空格，不截断。使用现有 [Spring Security 密码编码器](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html)，每次生成独立的 16 字节随机盐，采用 [PBKDF2-HMAC-SHA256，60 万次起](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2)。哈希带参数版本标识，升级后须能验证旧密码。按账号限制连续失败次数，同时限制全局密码计算并发。限流记录只保存在单实例内，限制数量并到期释放。临时密码期限、会话超时、密码计算和限流参数放入应用配置。[长度依据](https://pages.nist.gov/800-63-4/sp800-63b.html) · [登录限流](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling)
+密码按 Unicode 码点计，限制为 15–128 个字符，保留空格，不截断。使用现有 [Spring Security 密码编码器](https://docs.spring.io/spring-security/reference/features/authentication/password-storage.html)，每次生成独立的 16 字节随机盐，采用 [PBKDF2-HMAC-SHA256，60 万次起](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2)。哈希带参数版本标识，升级后须能验证旧密码。按账号限制连续失败次数，同时限制全局密码计算并发。限流记录只保存在单实例内，限制数量并到期释放。临时密码期限、会话超时、密码计算和限流参数放入应用配置。[长度依据](https://pages.nist.gov/800-63-4/sp800-63b.html) · [登录限流](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html#login-throttling)
 
 ## 3. 浏览器接口
 
@@ -39,7 +39,7 @@
 | `POST /users` | 已完成改密的管理员，`username, initialPassword` | 201，新建且启用的普通账号 |
 | `PUT /users/{id}/status` | 已完成改密的管理员，`enabled` 为布尔值 | 200，更新后的普通账号。状态相同不重复更新 |
 
-- 当前身份为 `{id, username, role, mustChangePassword}`。普通账号条目另含 `enabled, createdAt`。ID 使用 UUID 字符串，时间使用带时区的 ISO 8601。登录名提议限 3–32 位英文字母、数字、下划线和短横线，统一转小写后查询和判重。网页创建时拒绝客户端传入角色、ID 或启用状态。
+- 当前身份为 `{id, username, role, mustChangePassword}`。普通账号条目另含 `enabled, createdAt`。ID 使用 UUID 字符串，时间使用带时区的 ISO 8601。登录名限 3–32 位英文字母、数字、下划线和短横线，统一转小写后查询和判重。网页创建时拒绝客户端传入角色、ID 或启用状态。
 - 浏览器初次加载、登录成功、改密成功和退出后获取新的[跨站请求防护令牌](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html)，只保存在页面内存中。所有写请求含登录、退出都带 `X-CSRF-TOKEN`。令牌失效时提示重试，不自动重发写请求。开发时在 [Vite](../frontend/vite.config.ts) 增加同源 `/api/v1/` 代理，保留健康检查代理。
 - [安全过滤器](../backend/src/main/java/local/agent/platform/SecurityConfiguration.java)和控制器的错误均返回 `Result`，不重定向。写请求先校验令牌，缺失或失效返回 403。通过该检查后再区分未登录和权限不足。未声明的路径保持拒绝，首页、静态资源和健康检查保持原响应。
 
@@ -54,7 +54,7 @@
 
 ## 4. 持久化及文件边界
 
-提议只新增 `platform_user`，由 Flyway V2 创建。[V1](../backend/src/main/resources/db/migration/V1__enable_pgvector.sql) 保持不变。下面只允许临时密码截止时间为空。
+只新增 `platform_user`，由 [Flyway V2](../backend/src/main/resources/db/migration/V2__platform_user.sql) 创建。[V1](../backend/src/main/resources/db/migration/V1__enable_pgvector.sql) 保持不变。下面只允许临时密码截止时间为空。
 
 | 列 | PostgreSQL 类型与约束 |
 |---|---|
@@ -75,7 +75,7 @@
 
 ## 5. 实现顺序与验收
 
-以下是待执行的验收条件。各项均需保留[原有集成测试](../backend/src/test/java/local/agent/ApplicationIntegrationTest.java)和[模块边界检查](../backend/src/test/java/local/agent/ArchitectureTest.java)。
+验收覆盖[终端及网页操作](../deploy/check-ui.mjs)、[集成测试](../backend/src/test/java/local/agent/ApplicationIntegrationTest.java)和[模块边界检查](../backend/src/test/java/local/agent/ArchitectureTest.java)。
 
 | 顺序 | 操作与预期 |
 |---|---|
