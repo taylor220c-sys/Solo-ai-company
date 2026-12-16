@@ -2,7 +2,8 @@ FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733cee
 WORKDIR /build
 COPY frontend/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY frontend/ ./
+COPY frontend/.umirc.ts frontend/tsconfig.json ./
+COPY frontend/src/ ./src/
 RUN npm run build
 
 FROM eclipse-temurin:25.0.5.1_2-jdk-noble@sha256:e1a6ad3d4280bd8c0e501c240b51c85534caf2322a2ae9156fc64ed263f3892f AS backend

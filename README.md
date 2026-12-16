@@ -13,7 +13,7 @@ docker compose up -d --build --wait
 docker compose ps -a
 ```
 
-打开 [首页](http://127.0.0.1:8080/) 或 [健康检查](http://127.0.0.1:8080/actuator/health)。正常时健康接口返回 HTTP 200 和 `{"status":"UP"}`。若修改了 `APP_PORT`，请使用对应端口。默认只允许本机访问，数据库不映射主机端口。
+打开 [首页](http://127.0.0.1:8080/) 或 [健康检查](http://127.0.0.1:8080/actuator/health)。正常时健康接口返回 HTTP 200 和 `{"groups":["liveness","readiness"],"status":"UP"}`。若修改了 `APP_PORT`，请使用对应端口。默认只允许本机访问，数据库不映射主机端口。
 
 - 首次启动会创建普通运行账户。一次性迁移任务 `migrate` 成功退出后，常驻容器为 `app` 和 `db`。应用使用普通账户访问数据库。
 - 启动失败时用 `docker compose logs --tail 100 db migrate app` 定位失败步骤。重新启动已有数据卷时沿用原密码。只改 `.env` 不会更新库中已有账户。

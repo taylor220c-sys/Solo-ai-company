@@ -28,7 +28,7 @@ compose config --quiet
 compose up -d --build --wait --wait-timeout 180
 compose ps -a
 [[ "$(compose ps --status running --services | sort)" == $'app\ndb' ]]
-[[ "$(compose exec -T app id -u)" != 0 ]]
+[[ "$(compose exec -T app id -u)" == 10001 ]]
 compose exec -T app test -w /app/files
 
 sql() {
@@ -39,7 +39,8 @@ sql() {
 [[ "$(sql "SELECT '[0,0]'::vector <-> '[3,4]'::vector")" == 5 ]]
 
 base="http://$(compose port app 8080)"
-[[ "$(curl -fsS --max-time 10 "$base/actuator/health")" == '{"status":"UP"}' ]]
+health=$(curl -fsS --max-time 10 "$base/actuator/health")
+[[ "$health" == '{"groups":["liveness","readiness"],"status":"UP"}' ]]
 html=$(curl -fsS --max-time 10 "$base/")
 [[ "$html" == *'<div id="root">'* ]]
 [[ "$html" =~ src=\"(/assets/umi\.[a-zA-Z0-9]+\.js)\" ]]

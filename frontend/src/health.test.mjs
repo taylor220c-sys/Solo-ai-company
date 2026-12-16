@@ -5,7 +5,7 @@ import { readHealth } from './health.ts';
 test('只从同源健康接口读取当前状态，并传递取消信号', async (t) => {
   const { signal } = new AbortController();
   const request = t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ status: 'UP' }),
+    Response.json({ groups: ['liveness', 'readiness'], status: 'UP' }),
   );
   assert.equal(await readHealth(signal), 'ready');
   assert.deepEqual(request.mock.calls[0].arguments, [

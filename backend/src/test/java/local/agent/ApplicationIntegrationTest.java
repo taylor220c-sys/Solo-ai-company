@@ -11,6 +11,8 @@ import java.util.UUID;
 
 import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
+import org.skyscreamer.jsonassert.JSONAssert;
+import org.skyscreamer.jsonassert.JSONCompareMode;
 import org.springframework.boot.SpringApplication;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -79,10 +81,13 @@ class ApplicationIntegrationTest {
             var base = "http://127.0.0.1:" + app.getEnvironment().getRequiredProperty("local.server.port");
             var health = get(client, base + "/actuator/health");
             assertThat(health.statusCode()).isEqualTo(200);
-            assertThat(health.body()).isEqualTo("{\"status\":\"UP\"}");
+            JSONAssert.assertEquals("""
+                    {"groups":["liveness","readiness"],"status":"UP"}
+                    """, health.body(), JSONCompareMode.STRICT);
             assertThat(get(client, base + "/").body()).contains("test-index");
             assertThat(get(client, base + "/assets/probe.txt").body()).contains("test-asset");
-            for (var path : new String[] {"/actuator", "/actuator/env", "/api/v1/probe", "/login"}) {
+            for (var path : new String[] {"/actuator", "/actuator/env", "/actuator/health/liveness",
+                    "/actuator/health/readiness", "/api/v1/probe", "/login"}) {
                 assertThat(get(client, base + path).statusCode()).as(path).isEqualTo(403);
             }
         }
