@@ -43,6 +43,8 @@ health=$(curl -fsS --max-time 10 "$base/actuator/health")
 [[ "$health" == '{"groups":["liveness","readiness"],"status":"UP"}' ]]
 html=$(curl -fsS --max-time 10 "$base/")
 [[ "$html" == *'<div id="root">'* ]]
-[[ "$html" =~ src=\"(/assets/umi\.[a-zA-Z0-9]+\.js)\" ]]
+[[ "$html" =~ src=\"(/assets/index-[a-zA-Z0-9_-]+\.js)\" ]]
+curl -fsS --max-time 10 "$base${BASH_REMATCH[1]}" -o /dev/null
+[[ "$html" =~ href=\"(/assets/index-[a-zA-Z0-9_-]+\.css)\" ]]
 curl -fsS --max-time 10 "$base${BASH_REMATCH[1]}" -o /dev/null
 echo 'Compose OK: PostgreSQL, pgvector, Flyway, health, UI and non-root runtime.'

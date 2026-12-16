@@ -2,7 +2,7 @@ FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733cee
 WORKDIR /build
 COPY frontend/package*.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
-COPY frontend/.umirc.ts frontend/tsconfig.json ./
+COPY frontend/index.html frontend/vite.config.ts frontend/tsconfig.json ./
 COPY frontend/src/ ./src/
 RUN npm run build
 

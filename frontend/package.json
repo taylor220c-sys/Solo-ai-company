@@ -9,10 +9,11 @@
     "npm": "11.17.0"
   },
   "scripts": {
-    "dev": "umi dev",
-    "lint": "biome lint src/pages src/health.ts src/health.test.mjs src/styles.d.ts .umirc.ts && tsc --noEmit",
+    "dev": "vite",
+    "audit:deps": "npm audit --include=dev --audit-level=high --registry=https://registry.npmjs.org/",
+    "lint": "biome lint src vite.config.ts && tsc --noEmit",
     "test": "node --test src/health.test.mjs",
-    "build": "umi build && node -e \"require('node:fs').renameSync('dist/assets/index.html','dist/index.html')\""
+    "build": "vite build"
   },
   "dependencies": {
     "antd": "6.6.0",
@@ -24,6 +25,6 @@
     "@types/react": "18.3.28",
     "@types/react-dom": "18.3.7",
     "typescript": "7.0.2",
-    "umi": "4.7.3"
+    "vite": "8.4.4"
   }
 }

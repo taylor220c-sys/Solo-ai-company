@@ -5,7 +5,8 @@
 !backend/src/main/**
 !frontend/package.json
 !frontend/package-lock.json
-!frontend/.umirc.ts
+!frontend/index.html
+!frontend/vite.config.ts
 !frontend/tsconfig.json
 !frontend/src/**
 frontend/src/.umi*

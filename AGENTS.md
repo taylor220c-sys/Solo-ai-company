@@ -17,7 +17,7 @@
 
 **技术栈**
 - 后端：Java LTS（≥21）、Spring Boot、Spring MVC、Spring AI、Spring Security、Spring Data JPA、Flyway、Maven。
-- 前端：TypeScript、React、Ant Design。初始化使用 Umi、Biome 和 Node 内置测试。完整 Ant Design Pro 待依赖兼容后接入。画布复用成熟组件，不自研。
+- 前端：TypeScript、React、Ant Design。使用 Vite、Biome 和 Node 内置测试。完整 Ant Design Pro 待依赖兼容后接入。画布复用成熟组件，不自研。
 - 存储：PostgreSQL + pgvector、本地持久化文件目录。
 - 工程：JUnit、Testcontainers、Spring Modulith（架构验证）、Actuator、GitHub Actions、Docker Compose。
 - 具体版本在初始化时验证兼容性后锁定，以构建文件、锁文件及镜像配置为准；禁止自行新增技术栈或升级依赖。
@@ -141,6 +141,6 @@ docs/                         # 详细设计（按任务读取）
 ### 常用命令
 
 - 后端在 `backend/` 运行 `./mvnw verify`，Windows 使用 `.\mvnw.cmd verify`。完整集成测试需要 Linux 容器环境。
-- 前端在 `frontend/` 运行 `npm ci && npm run lint && npm test && npm run build`。
+- 前端在 `frontend/` 运行 `npm ci && npm run audit:deps && npm run lint && npm test && npm run build`。
 - 从根目录运行 `./deploy/check.sh` 验证独立的临时部署。常规部署及保留数据的操作见 [README](README.md)。
 - CI 使用相同入口。修改验证命令时同步更新工作流。不具备运行条件时明确标出未验证项目。
