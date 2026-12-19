@@ -4,7 +4,9 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
@@ -17,11 +19,14 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 import jakarta.persistence.EntityManagerFactory;
+import local.agent.model.api.ModelException;
+import local.agent.model.service.ModelConfigService;
 import local.agent.platform.service.AccountException;
 import local.agent.platform.service.AccountService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.skyscreamer.jsonassert.JSONAssert;
 import org.skyscreamer.jsonassert.JSONCompareMode;
 import org.springframework.boot.SpringApplication;
@@ -30,6 +35,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
@@ -76,6 +82,11 @@ class ApplicationIntegrationTest {
                 assertThat(migrated.next()).isTrue();
                 assertThat(migrated.getInt(1)).isEqualTo(1);
             }
+            try (var migrated = statement.executeQuery(
+                        "SELECT count(*) FROM flyway_schema_history WHERE version = '3' AND success")) {
+                assertThat(migrated.next()).isTrue();
+                assertThat(migrated.getInt(1)).isEqualTo(1);
+            }
         }
     }
 
@@ -109,7 +120,11 @@ class ApplicationIntegrationTest {
                     "INSERT INTO platform_user (role) VALUES ('ADMIN')",
                     "UPDATE platform_user SET role = 'ADMIN' WHERE username = 'test'",
                     "DELETE FROM platform_user WHERE username = 'test'",
-                    "UPDATE flyway_schema_history SET success = false WHERE version = '1'")) {
+                    "UPDATE flyway_schema_history SET success = false WHERE version = '1'",
+                    "UPDATE model_provider SET base_url = 'https://example.invalid' WHERE name = 'test'",
+                    "UPDATE model_config SET provider_id = gen_random_uuid() WHERE remote_model = 'test'",
+                    "UPDATE model_call SET owner_id = gen_random_uuid() WHERE attempt = 1",
+                    "DELETE FROM model_call WHERE attempt = 1")) {
                 assertThatThrownBy(() -> db.update(sql)).rootCause()
                         .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
             }
@@ -185,6 +200,217 @@ class ApplicationIntegrationTest {
         secrets.check(output.getAll());
         assertThat(output.getAll().contains(DATABASE.getPassword()) || output.getAll().contains(RUNTIME_PASSWORD))
                 .as("no database credentials in logs").isFalse();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void upgradeFromV2AndManageModels(@TempDir Path temp, CapturedOutput output) throws Exception {
+        var secrets = new AccountBrowser.Secrets();
+        String initial = secrets.password();
+        String permanent = secrets.password();
+        String url = DATABASE.getJdbcUrl().replace("/app", "/model_upgrade");
+        UUID owner = UUID.randomUUID();
+        try (var connection = DriverManager.getConnection(DATABASE.getJdbcUrl(),
+                DATABASE.getUsername(), DATABASE.getPassword()); var statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE model_upgrade");
+        }
+        Flyway.configure().dataSource(url, DATABASE.getUsername(), DATABASE.getPassword())
+                .target("2").load().migrate();
+        // Seed an actual V2 administrator before the V3 migration, including the V2 password format.
+        try (var connection = DriverManager.getConnection(url, DATABASE.getUsername(), DATABASE.getPassword());
+                var statement = connection.prepareStatement("""
+                    INSERT INTO platform_user (id, username, role, password_hash, temporary_until)
+                    VALUES (?, 'owner', 'ADMIN', ?, now() + interval '1 day')
+                    """)) {
+            var encoder = new Pbkdf2PasswordEncoder("", 16, 600_000,
+                    Pbkdf2PasswordEncoder.SecretKeyFactoryAlgorithm.PBKDF2WithHmacSHA256);
+            statement.setObject(1, owner);
+            statement.setString(2, "pbkdf2-sha256-v1$600000$" + encoder.encode(initial));
+            statement.executeUpdate();
+        }
+        migrateTwice(url);
+        Path key = Files.write(temp.resolve("master"), new SecureRandom().generateSeed(32));
+        UUID interrupted = UUID.randomUUID();
+        try (var endpoint = new ModelTestEndpoint(secrets.apiKey()); var client = HttpClient.newHttpClient()) {
+            String[] args = {"--server.port=0", "--spring.datasource.url=" + url,
+                    "--spring.datasource.username=app_runtime", "--spring.datasource.password=" + RUNTIME_PASSWORD,
+                    "--platform.model.allowed-urls=" + endpoint.baseUrl() + ",https://example.invalid/v1",
+                    "--platform.model.allow-loopback=true", "--platform.model.key-file=" + key,
+                    "--platform.model.calls.backoff=10ms"};
+            try (var app = SpringApplication.run(Application.class, args)) {
+                var db = app.getBean(JdbcTemplate.class);
+                endpoint.observe(db);
+                var admin = new AccountBrowser(client, app, secrets);
+                admin.get("/model-providers").expect(401, 1002);
+                admin.post("/model-providers", Map.of()).expect(403, 1006);
+                assertThat(admin.signIn("owner", initial).get("id").stringValue()).isEqualTo(owner.toString());
+                admin.get("/model-providers").expect(403, 1005);
+                admin.post("/models", Map.of()).expect(403, 1005);
+                admin.change(initial, permanent).ok();
+                admin.signIn("owner", permanent);
+                var another = new AccountBrowser(client, app, secrets);
+                another.signIn("owner", permanent);
+                verifyCredentials(admin, another, app.getBean(ModelConfigService.class), db, secrets, key);
+
+                String password = secrets.password();
+                create(admin, "reader", password);
+                var user = new AccountBrowser(client, app, secrets);
+                user.signIn("reader", password);
+                String next = secrets.password();
+                user.change(password, next).ok();
+                user.signIn("reader", next);
+                UUID model = verifyModelActions(admin, user, db, owner, endpoint);
+                db.update("""
+                        INSERT INTO model_call (id, request_id, attempt, owner_id, model_id, provider_version,
+                            model_version, streaming, status)
+                        VALUES (?, ?, 1, ?, ?, 2, 2, false, 'RUNNING')
+                        """, interrupted, UUID.randomUUID(), owner, model);
+            }
+            try (var restarted = SpringApplication.run(Application.class, args)) {
+                var db = restarted.getBean(JdbcTemplate.class);
+                assertThat(db.queryForObject("""
+                        SELECT status = 'INTERRUPTED' AND remote_unknown AND finished_at IS NOT NULL
+                        FROM model_call WHERE id = ?
+                        """, Boolean.class, interrupted)).isTrue();
+                assertThat(db.queryForObject("SELECT count(*) FROM model_call WHERE status = 'SUCCEEDED'",
+                        Integer.class)).isEqualTo(2);
+                endpoint.assertComplete();
+            }
+        }
+        secrets.check(output.getAll());
+    }
+
+    private static UUID register(AccountBrowser admin, UUID provider, String kind) throws Exception {
+        var input = Map.of("providerId", provider, "remoteModel", "same", "kind", kind);
+        var model = admin.post("/models", input).expect(201, 200);
+        assertThat(model.propertyNames()).containsExactlyInAnyOrder(
+                "id", "providerId", "remoteModel", "kind", "enabled", "version", "createdAt");
+        admin.post("/models", input).expect(409, 2002);
+        return UUID.fromString(model.get("id").stringValue());
+    }
+
+    private static void verifyCredentials(AccountBrowser admin, AccountBrowser another,
+            ModelConfigService configs, JdbcTemplate db, AccountBrowser.Secrets secrets, Path key) throws Exception {
+        String original = secrets.apiKey();
+        String other = secrets.apiKey();
+        String base = "https://example.invalid/v1";
+        var input = Map.of("name", "first", "baseUrl", base, "authType", "BEARER", "apiKey", original);
+        var first = admin.post("/model-providers", input).expect(201, 200);
+        assertThat(first.propertyNames()).containsExactlyInAnyOrder(
+                "id", "name", "baseUrl", "authType", "hasCredential", "enabled", "version", "createdAt");
+        assertThat(first.get("hasCredential").booleanValue()).isTrue();
+        admin.post("/model-providers", input).expect(409, 2002);
+        var second = admin.post("/model-providers", Map.of("name", "second", "baseUrl", base,
+                "authType", "BEARER", "apiKey", other)).expect(201, 200);
+        UUID a = UUID.fromString(first.get("id").stringValue());
+        UUID b = UUID.fromString(second.get("id").stringValue());
+        UUID modelA = register(admin, a, "CHAT");
+        UUID modelB = register(admin, b, "CHAT");
+        assertThat(original.equals(configs.resolve(modelA).apiKey())).isTrue();
+        assertThat(db.queryForObject("""
+                SELECT octet_length(nonce) = 12 AND octet_length(ciphertext) = 52
+                    AND position(convert_to(?, 'UTF8') IN ciphertext) = 0
+                FROM model_provider WHERE id = ?
+                """, Boolean.class, original, a)).isTrue();
+        String path = "/model-providers/" + a + "/credential";
+        String left = secrets.apiKey();
+        String right = secrets.apiKey();
+        var replies = race(() -> admin.put(path, Map.of("version", 0, "apiKey", left)),
+                () -> another.put(path, Map.of("version", 0, "apiKey", right)));
+        assertThat(replies).extracting(AccountBrowser.Reply::status).containsExactlyInAnyOrder(200, 409);
+        for (var reply : replies) {
+            if (reply.status() == 200) assertThat(reply.ok().get("version").longValue()).isEqualTo(1);
+            else reply.expect(409, 2003);
+        }
+        String winner = replies.getFirst().status() == 200 ? left : right;
+        assertThat(winner.equals(configs.resolve(modelA).apiKey())).isTrue();
+        assertThat(other.equals(configs.resolve(modelB).apiKey())).isTrue();
+
+        byte[] saved = Files.readAllBytes(key);
+        Files.delete(key);
+        admin.put(path, Map.of("version", 1, "apiKey", left)).expect(503, 2007);
+        Files.write(key, new SecureRandom().generateSeed(32));
+        admin.put(path, Map.of("version", 1, "apiKey", right)).expect(503, 2007);
+        Files.write(key, saved);
+        assertThat(winner.equals(configs.resolve(modelA).apiKey())).isTrue();
+        db.update("""
+                UPDATE model_provider dest SET nonce = source.nonce, ciphertext = source.ciphertext
+                FROM model_provider source WHERE dest.id = ? AND source.id = ?
+                """, b, a);
+        assertThatThrownBy(() -> configs.resolve(modelB)).isInstanceOfSatisfying(ModelException.class,
+                error -> assertThat(error.code()).isEqualTo(2007));
+        assertThat(winner.equals(configs.resolve(modelA).apiKey())).isTrue();
+    }
+
+    private static UUID verifyModelActions(AccountBrowser admin, AccountBrowser user, JdbcTemplate db,
+            UUID owner, ModelTestEndpoint endpoint) throws Exception {
+        String local = endpoint.baseUrl();
+        admin.post("/model-providers", Map.of("name", "other", "authType", "NONE", "baseUrl", local + "/x"))
+                .expect(400, 2000);
+        var saved = admin.post("/model-providers", Map.of("name", "mock", "authType", "NONE", "baseUrl", local))
+                .expect(201, 200);
+        UUID provider = UUID.fromString(saved.get("id").stringValue());
+        assertThat(saved.get("hasCredential").booleanValue()).isFalse();
+        var page = admin.get("/model-providers?pageSize=1").ok();
+        assertThat(page.get("total").intValue()).isEqualTo(3);
+        assertThat(page.get("list").get(0)).isEqualTo(saved);
+        admin.get("/model-providers?page=0").expect(400, 1000);
+        UUID model = register(admin, provider, "CHAT");
+        UUID embedding = register(admin, provider, "EMBEDDING");
+        String models = "/models?providerId=" + provider;
+        assertThat(admin.get(models).ok().get("total").intValue()).isEqualTo(2);
+        admin.get(models + "&pageSize=101").expect(400, 1000);
+        admin.get("/models?providerId=" + UUID.randomUUID()).expect(404, 2001);
+
+        String providerPath = "/model-providers/" + provider;
+        String modelPath = "/models/" + model;
+        String probe = modelPath + "/test-connection";
+        var original = Map.of("version", 0, "providerVersion", 0);
+        var disable = Map.of("version", 0, "enabled", false);
+        var restore = Map.of("version", 1, "enabled", true);
+        user.get("/model-providers").expect(403, 1004);
+        user.get(models).expect(403, 1004);
+        user.post("/model-providers", Map.of()).expect(403, 1004);
+        user.post("/models", Map.of()).expect(403, 1004);
+        user.put(providerPath + "/credential", Map.of()).expect(403, 1004);
+        user.put(providerPath + "/status", disable).expect(403, 1004);
+        user.put(modelPath + "/status", disable).expect(403, 1004);
+        user.post(probe, original).expect(403, 1004);
+        admin.post(probe, Map.of("version", 0, "providerVersion", 0, "prompt", "other")).expect(400, 2000);
+        admin.put(providerPath + "/status", disable).ok();
+        admin.post(probe, original).expect(409, 2004);
+        admin.put(providerPath + "/status", restore).ok();
+        admin.post(probe, original).expect(409, 2003);
+        admin.put(modelPath + "/status", disable).ok();
+        admin.post(probe, Map.of("version", 1, "providerVersion", 2)).expect(409, 2004);
+        admin.put(modelPath + "/status", restore).ok();
+        endpoint.assertUnused();
+
+        var chat = admin.post(probe, Map.of("version", 2, "providerVersion", 2)).ok();
+        assertThat(chat.get("attempts").intValue()).isEqualTo(3);
+        assertThat(chat.get("inputTokens").isNull() && chat.get("outputTokens").isNull()).isTrue();
+        assertThat(chat.get("dimension").isNull()).isTrue();
+        UUID request = UUID.fromString(chat.get("requestId").stringValue());
+        assertThat(db.queryForList("""
+                SELECT status FROM model_call WHERE request_id = ? AND owner_id = ? AND model_id = ?
+                    AND provider_version = 2 AND model_version = 2 AND finished_at IS NOT NULL
+                    AND duration_ms IS NOT NULL AND NOT remote_unknown ORDER BY attempt
+                """, String.class, request, owner, model)).containsExactly("FAILED", "FAILED", "SUCCEEDED");
+        assertThat(db.queryForObject("""
+                SELECT count(*) FROM model_call WHERE request_id = ? AND attempt IN (1, 2) AND error_code = 2006
+                """, Integer.class, request)).isEqualTo(2);
+        assertThat(db.queryForObject("""
+                SELECT input_tokens = 2 AND output_tokens = 3 AND first_response_ms IS NOT NULL
+                FROM model_call WHERE request_id = ? AND attempt = 3
+                """, Boolean.class, request)).isTrue();
+        var vector = admin.post("/models/" + embedding + "/test-connection",
+                Map.of("version", 0, "providerVersion", 2)).ok();
+        assertThat(vector.get("dimension").intValue()).isEqualTo(3);
+        assertThat(vector.get("inputTokens").intValue()).isEqualTo(1);
+        assertThat(vector.get("outputTokens").isNull()).isTrue();
+        assertThat(db.queryForObject("SELECT count(*) FROM model_call", Integer.class)).isEqualTo(4);
+        endpoint.assertComplete();
+        return model;
     }
 
     private static int initialize(AccountService accounts, String name, String initial) {

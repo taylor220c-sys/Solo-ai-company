@@ -40,7 +40,7 @@ async function updatePassword(action, username, password) {
 
 test('部署者在终端初始化管理员', () => updatePassword('init-admin', 'stageadmin', initial));
 
-test('网页改密、创建账号、停用、恢复、退出及部署者重置密码后登录', async (t) => {
+test('管理员改密、模型管理及模拟调用、账号管理与部署者重置密码后登录', async (t) => {
   const { HOME, PATH, CHROMEWEBDRIVER } = process.env;
   const executable = CHROMEWEBDRIVER ? `${CHROMEWEBDRIVER}/chromedriver` : 'chromedriver';
   const driver = spawn(executable, ['--port=0'], {
@@ -98,6 +98,72 @@ test('网页改密、创建账号、停用、恢复、退出及部署者重置�
     await click('登录');
   }
 
+  // Wait until Ant Design finishes moving the dialog before interacting with it.
+  const dialog = '//*[@role="dialog" and not(contains(@class,"ant-zoom-"))]';
+  async function choose(value) {
+    const label = await find(`${dialog}//label[.//input[@type="radio" and @value="${value}"]]`);
+    await command(label + '/click', {}, value);
+  }
+  async function checkModels() {
+    const local = process.env.MODEL_ALLOWED_URLS.split(',')[0];
+    assert.match(local, /^http:\/\/(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)[\d.]+:\d+\/v1$/);
+    const details = '//section[@aria-label="连接详情" and not(//*[@role="dialog"])]';
+    await click('模型管理');
+    await find('//h1[.="模型管理"]');
+    await click('添加连接');
+    await find(dialog);
+    await fill('name', '内网模拟');
+    await fill('baseUrl', local);
+    await choose('NONE');
+    await click('保存连接', dialog);
+    await find(details + '//h2[.="内网模拟"]');
+
+    for (const model of ['test-chat', 'test-vector']) {
+      await click('添加模型', details);
+      await find(dialog);
+      await fill('remoteModel', model);
+      if (model === 'test-vector') await choose('EMBEDDING');
+      await click('保存模型', dialog);
+      const row = `${details}//tr[th="${model}"]`;
+      await click('测试连接', row);
+      await find(`${dialog}//p[contains(., "计费") and contains(., "${model}")]`);
+      await click('确认测试', dialog);
+      const result = `//*[contains(text(), "测试成功，${model}") and not(//*[@role="dialog"])]`;
+      const usage = model === 'test-vector' ? '输入 1 Token，向量维度 3' : '输入 2 Token，输出 1 Token';
+      await find(`${result}[contains(., "尝试 1 次，${usage}")]`);
+    }
+
+    const chat = details + '//tr[th="test-chat"]';
+    await click('停用', chat);
+    await click('确认停用', dialog);
+    await find(chat + '[td="已停用"]//button[.="测试连接" and @disabled]');
+    await click('恢复', chat);
+    await click('确认恢复', dialog);
+    await find(chat + '[td="已启用"]//button[.="测试连接" and not(@disabled)]');
+    await click('停用连接', details);
+    await click('确认停用', dialog);
+    await find(chat + '//button[.="测试连接" and @disabled]');
+    await click('恢复连接', details);
+    await click('确认恢复', dialog);
+    await find(chat + '//button[.="测试连接" and not(@disabled)]');
+
+    // Store only temporary credentials. Never call the second address.
+    await click('添加连接');
+    await find(dialog);
+    await fill('name', '换钥测试');
+    await fill('baseUrl', 'https://example.invalid/v1');
+    await fill('apiKey', randomUUID());
+    await click('保存连接', dialog);
+    await find(details + '//h2[.="换钥测试"]');
+    await click('更换密钥', details);
+    await find(dialog);
+    await fill('apiKey', randomUUID());
+    await click('确认更换', dialog);
+    await find('//*[contains(text(), "密钥已更换") and not(//*[@role="dialog"])]');
+    await click('账号管理');
+    await find('//h1[.="账号管理"]');
+  }
+
   try {
     const permanent = randomUUID();
     const temporary = randomUUID();
@@ -110,8 +176,7 @@ test('网页改密、创建账号、停用、恢复、退出及部署者重置�
     await click('修改密码', '//form');
     await login('stageadmin', permanent);
     await find('//h1[.="账号管理"]');
-    // Wait until Ant Design finishes moving the dialog before interacting with it.
-    const dialog = '//*[@role="dialog" and not(contains(@class,"ant-zoom-"))]';
+    await checkModels();
     await click('创建账号');
     await find(dialog);
     await fill('username', 'stageuser');

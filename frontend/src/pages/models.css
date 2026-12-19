@@ -1,0 +1,85 @@
+.model-layout {
+  display: grid;
+  grid-template-columns: minmax(264px, 28%) minmax(0, 1fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.provider-list {
+  overflow-y: auto;
+  max-height: min(480px, 52vh);
+}
+
+.provider-list button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 24px;
+  background: white;
+  border: 0;
+  border-top: 1px solid #edf1ef;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.provider-list strong { flex: 1; overflow-wrap: anywhere; }
+.provider-list button:hover { background: #f7f9f8; }
+.provider-list button:focus-visible { outline: 2px solid #12614e; outline-offset: -2px; }
+.provider-list button[aria-pressed=true] {
+  background: #eef8f3;
+  color: #115846;
+  box-shadow: inset 3px 0 #12614e;
+}
+
+.provider-summary {
+  padding: 24px;
+  background: linear-gradient(120deg, #fcfefd, #f0f7f4);
+  border-bottom: 1px solid #dfe8e4;
+  overflow-wrap: anywhere;
+}
+.provider-summary h2 { font-size: 21px; }
+.provider-summary p, .model-form .target { font-size: 14px; color: #526a62; }
+.provider-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 20px;
+}
+.provider-actions small { margin-right: auto; }
+.model-details .ant-btn-link + .ant-btn-link { margin-left: 14px; }
+.model-details td, .model-details thead { white-space: nowrap; }
+.model-form .target { margin-top: 16px; overflow-wrap: anywhere; }
+.model-choice { margin-top: 20px; }
+.model-choice > span { display: block; font-weight: 600; margin-bottom: 8px; }
+.model-form input[type=password] {
+  border: 1px solid #ccd9d5;
+  border-radius: 9px;
+  width: 100%;
+  padding: 6px 11px;
+  font: inherit;
+  height: 38px;
+}
+.model-form input[type=password]:focus {
+  border-color: #12614e;
+  outline: 2px solid #dceee8;
+}
+
+@media (max-width: 1050px) {
+  .model-details td, .model-details th { padding-inline: 12px; }
+}
+
+@media (max-width: 840px) {
+  .model-layout { grid-template-columns: minmax(0, 1fr); }
+  .provider-list { max-height: 200px; }
+  .provider-list button, .provider-summary { padding: 16px; }
+}
+
+@media (max-width: 700px) {
+  .model-details tbody tr { grid-template-columns: auto 1fr; gap: 12px; }
+  .model-details td, .model-details th { padding: 0; }
+  .model-details tbody th { grid-column: span 2; max-width: none; }
+  .model-details td:last-child { grid-column: span 2; grid-row: auto; }
+}

@@ -39,6 +39,12 @@ final class AccountBrowser {
             return " " + marker + " + 密码 ";
         }
 
+        String apiKey() {
+            String key = UUID.randomUUID().toString();
+            values.add(key);
+            return key;
+        }
+
         void check(String text) {
             assertThat(values.stream().noneMatch(text::contains)).as("no password or session id").isTrue();
             assertThat(text.contains("pbkdf2-sha256-v1")).as("no password hash").isFalse();
@@ -88,6 +94,10 @@ final class AccountBrowser {
 
     Reply post(String path, Map<String, ?> body) throws Exception {
         return request("POST", path, JSON.writeValueAsString(body));
+    }
+
+    Reply put(String path, Map<String, ?> body) throws Exception {
+        return request("PUT", path, JSON.writeValueAsString(body));
     }
 
     Reply status(String id, Object enabled) throws Exception {

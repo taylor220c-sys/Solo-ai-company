@@ -31,6 +31,32 @@ platform:
   files:
     root: /app/files
     max-bytes: 10485760
+  model:
+    allowed-urls: ${MODEL_ALLOWED_URLS:}
+    key-file: /run/secrets/model_key
+    allow-loopback: false
+    max-key-bytes: 4096
+    max-body-bytes: 16384
+    calls:
+      global: 20
+      per-provider: 8
+      per-user: 2
+      connect: 10s
+      response: 60s
+      idle: 45s
+      attempt: 120s
+      total: 180s
+      max-attempts: 3
+      backoff: 250ms
+      max-items: 64
+      max-characters: 65536
+      max-response-bytes: 4194304
+
+# SDK exceptions can contain the provider's untrusted response body.
+logging:
+  level:
+    org.springframework.ai.chat.model.MessageAggregator: "OFF"
+    org.springframework.ai.openai: "OFF"
 
 management:
   endpoints:

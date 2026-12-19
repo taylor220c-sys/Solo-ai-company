@@ -1,0 +1,8 @@
+services:
+  app:
+    secrets:
+      - model_key
+
+secrets:
+  model_key:
+    file: ${MODEL_KEY_FILE:?Set MODEL_KEY_FILE to an external 32-byte key file}

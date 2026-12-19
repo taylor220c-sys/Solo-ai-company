@@ -109,6 +109,25 @@ dd, .confirm strong { overflow-wrap: anywhere; font-weight: 600; }
 }
 
 .heading, .section-title { justify-content: space-between; }
+.management-nav {
+  display: flex;
+  gap: 24px;
+  margin: 0 0 28px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid #dce6e2;
+}
+.management-nav button {
+  padding: 0 2px 11px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: #5f736e;
+  cursor: pointer;
+}
+.management-nav button:is([aria-pressed=true], :hover) { color: #12614e; border-color: currentColor; }
 .management > .ant-alert { margin-bottom: 20px; }
 .heading { margin-bottom: 28px; }
 .section-title { padding: 22px 24px; }

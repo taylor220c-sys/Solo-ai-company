@@ -48,7 +48,13 @@ class SecurityConfiguration {
     private static final RequestMatcher TOKEN = pathPattern(GET, "/api/v1/csrf-tokens/current");
     private static final RequestMatcher MANAGE = new OrRequestMatcher(
             pathPattern(GET, "/api/v1/users"), pathPattern(POST, "/api/v1/users"),
-            pathPattern(PUT, "/api/v1/users/{id}/status"));
+            pathPattern(PUT, "/api/v1/users/{id}/status"),
+            pathPattern(GET, "/api/v1/model-providers"), pathPattern(POST, "/api/v1/model-providers"),
+            pathPattern(PUT, "/api/v1/model-providers/{id}/credential"),
+            pathPattern(PUT, "/api/v1/model-providers/{id}/status"),
+            pathPattern(GET, "/api/v1/models"), pathPattern(POST, "/api/v1/models"),
+            pathPattern(PUT, "/api/v1/models/{id}/status"),
+            pathPattern(POST, "/api/v1/models/{id}/test-connection"));
     private static final RequestMatcher PROTECTED = new OrRequestMatcher(MANAGE,
             pathPattern(GET, "/api/v1/sessions/current"), pathPattern(DELETE, "/api/v1/sessions/current"),
             pathPattern(POST, "/api/v1/users/current/change-password"));

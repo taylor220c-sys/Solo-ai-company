@@ -1,6 +1,6 @@
 # Solo-ai-company
 
-面向团队内网的小型 AI Agent 开发平台。当前已实现登录、改密和普通账号管理。模型与对话功能尚未接入。
+面向团队内网的小型 AI Agent 开发平台。当前支持登录、改密、普通账号管理和 OpenAI 兼容模型的连接管理与测试。对话页面尚未接入。
 
 [自动验证记录](https://github.com/taylor220c-sys/Solo-ai-company/actions/workflows/ci.yml) · [开发约束](AGENTS.md) · [审查与计划](docs/开发前审查与开发计划.md)
 
@@ -37,10 +37,32 @@ docker compose run --rm --no-deps --pull never -e SPRING_PROFILES_ACTIVE=account
 
 团队联网使用前须为访问入口配置 HTTPS，将 `.env` 中的 `SESSION_COOKIE_SECURE` 设为 `true` 并重新执行启动命令。保留应用端口的本机绑定。详见[权限及登录规则](docs/platform.md)。
 
+## 模型管理
+
+默认不允许连接任何模型服务。部署者先在 `.env` 中设置 `MODEL_ALLOWED_URLS`，填写用英文逗号分隔的完整 API 根地址，例如 `https://api.openai.com/v1`。已有内网模型服务使用应用容器能访问的私有 IP、明确端口和路径。仅受信内网的无密钥服务可用 HTTP。不要填入密码、查询参数或聊天接口的完整路径。
+
+使用供应商密钥时，还需在仓库之外准备一个含 32 个随机字节的主密钥文件。下列 Linux 示例仅供首次配置，使用默认的容器用户映射。请把生成的绝对路径填入 `.env` 的 `MODEL_KEY_FILE`，单独安全备份该文件。密钥内容不要放入 `.env`、Git 或构建目录。
+
+```sh
+key=$(mktemp "$HOME/solo-model-key.XXXXXXXX") &&
+  openssl rand -out "$key" 32 &&
+  chmod 0400 "$key" &&
+  sudo chown 10001:10001 "$key" &&
+  printf '%s\n' "$key"
+```
+
+带密钥的部署每次启动或更新都使用以下命令。仅使用无密钥的内网服务时，沿用上面的默认启动命令即可。
+
+```sh
+docker compose -f compose.yml -f compose.models.yml up -d --build --wait
+```
+
+管理员在「模型管理」中添加获准的连接，登记上游模型标识和用途。保存时不发起请求。「测试连接」会发送固定的短文本，可能产生费用。更换供应商密钥请使用页面上的「更换密钥」。恢复已有数据时必须配套使用原主密钥，重新生成文件无法解密历史凭据。详见[模型管理设计](docs/model.md)。
+
 ## 开发验证
 
 本地构建使用 JDK 25、Node 24.19.0 和 npm 11.17.0。Maven 由仓库自带的 Wrapper 下载校验，Linux 需要 `unzip`。执行 [AGENTS.md 中的命令](AGENTS.md#常用命令)进行验证。
 
 后端测试通过 Testcontainers 启动真实 PostgreSQL 和 pgvector。只检查模块边界时可在 `backend/` 运行 `./mvnw -Dtest=ArchitectureTest test`。这一步不覆盖数据库和部署。
 
-部署验收脚本需要 Bash、OpenSSL 和 curl。它使用随机项目名、临时密码和本机随机端口，退出时清理本次测试创建的容器和卷。GitHub Actions 在公开仓库的标准 Ubuntu 运行器上额外用交互终端和 Chrome 检查本机账号命令及网页操作，不发布镜像或 Release。
+部署验收脚本需要 Bash、OpenSSL 和 curl。它使用随机项目名、临时密码和本机随机端口，退出时清理本次测试创建的容器和卷。GitHub Actions 在公开仓库的标准 Ubuntu 运行器上额外用交互终端和 Chrome 检查账号及模型管理。模型调用只发往测试环境的临时模拟服务，无需真实密钥。工作流不发布镜像或 Release。

@@ -22,6 +22,20 @@ const messages: Record<number, string> = {
   1009: '账号已发生变化，请刷新后重试。',
   1010: '已登录，请先退出当前账号。',
   1011: '操作过于频繁，请稍后再试。',
+  2000: '请检查配置，确认服务地址与部署者批准的地址完全一致。',
+  2001: '找不到该连接或模型，请刷新列表。',
+  2002: '连接名称或同一用途的模型标识已存在。',
+  2003: '配置已更改，请刷新列表后核对。',
+  2004: '连接或模型已停用，请先恢复。',
+  2005: '当前调用已满，请稍后再试。',
+  2006: '供应商暂时限制了请求频率，请稍后再试。',
+  2007: '主密钥不可用，请联系部署者检查配置。',
+  2008: '供应商拒绝了请求，请检查密钥和权限。',
+  2009: '供应商额度不足，请先检查账户余额或用量上限。',
+  2010: '请确认模型标识、用途和服务协议是否匹配。',
+  2011: '供应商服务暂时不可用。',
+  2012: '请求超时，供应商可能已处理。请先核实用量，避免重复计费。',
+  2013: '连接中断，无法确认调用结果。请先核实用量，避免重复计费。',
 };
 
 export class PlatformError extends Error {
@@ -52,7 +66,7 @@ export function validPassword(value: string) {
   return length >= 15 && length <= 128;
 }
 
-async function request<T>(path: string, options: RequestInit): Promise<T> {
+export async function request<T>(path: string, options: RequestInit): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     credentials: 'same-origin',
     cache: 'no-store',
@@ -81,10 +95,10 @@ export async function readSession(signal: AbortSignal): Promise<Session> {
   }
 }
 
-function write(path: string, method: 'POST' | 'PUT' | 'DELETE', token: string, data?: object) {
+export function write<T>(path: string, method: 'POST' | 'PUT' | 'DELETE', token: string, data?: object) {
   const headers = new Headers({ 'X-CSRF-TOKEN': token });
   if (data && !(data instanceof URLSearchParams)) headers.set('Content-Type', 'application/json');
-  return request(path, {
+  return request<T>(path, {
     method,
     headers,
     body: data instanceof URLSearchParams ? data : JSON.stringify(data),

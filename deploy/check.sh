@@ -5,12 +5,14 @@ cd "$(dirname "$0")/.."
 
 project="solo-check-$(openssl rand -hex 8)"
 export APP_PORT=0 SESSION_COOKIE_SECURE=false
+export MODEL_ALLOWED_URLS=
+files=(-f compose.yml)
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 APP_DB_PASSWORD=$(openssl rand -hex 24)
 export POSTGRES_PASSWORD APP_DB_PASSWORD
 
 compose() {
-    docker compose --env-file /dev/null -p "$project" -f compose.yml "$@"
+    docker compose --env-file /dev/null -p "$project" "${files[@]}" "$@"
 }
 
 cleanup() {
@@ -19,12 +21,38 @@ cleanup() {
         compose ps -a || true
         compose logs --tail 100 app migrate || true
     fi
+    if [[ -n "${mock_pid:-}" ]]; then kill "$mock_pid" || true; fi
     compose down --volumes --timeout 15
+    if [[ -n "${scratch:-}" ]]; then
+        rm -f -- "$scratch/model_key" "$scratch/address" "$scratch/requests"
+        rmdir -- "$scratch"
+    fi
     exit "$status"
 }
 trap cleanup EXIT
 
 compose config --quiet
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    # Bind only the gateway of this disposable project's private Docker network.
+    compose up -d --wait db
+    gateway=$(docker network inspect "${project}_default" --format '{{(index .IPAM.Config 0).Gateway}}')
+    scratch=$(mktemp -d)
+    node deploy/check-model.mjs "$gateway" "$scratch" &
+    mock_pid=$!
+    for _ in {1..100}; do
+        if [[ -s "$scratch/address" ]]; then break; fi
+        sleep 0.1
+    done
+    [[ -s "$scratch/address" ]]
+    MODEL_ALLOWED_URLS="$(cat "$scratch/address"),https://example.invalid/v1"
+    export MODEL_KEY_FILE="$scratch/model_key"
+    openssl rand -out "$MODEL_KEY_FILE" 32
+    # Only the non-root application UID may read the bind-mounted test key.
+    sudo chown 10001:10001 "$MODEL_KEY_FILE"
+    sudo chmod 0400 "$MODEL_KEY_FILE"
+    files+=(-f compose.models.yml)
+    compose config --quiet
+fi
 compose up -d --build --wait --wait-timeout 180
 compose ps -a
 [[ "$(compose ps --status running --services | sort)" == $'app\ndb' ]]
@@ -36,6 +64,8 @@ sql() {
 }
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='1' AND success")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='2' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='3' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM model_provider")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM platform_user")" == 0 ]]
 [[ "$(sql "SELECT extversion FROM pg_extension WHERE extname='vector'")" == 1.0.0 ]]
 [[ "$(sql "SELECT '[0,0]'::vector <-> '[3,4]'::vector")" == 5 ]]
@@ -50,6 +80,11 @@ curl -fsS --max-time 10 "$base${BASH_REMATCH[1]}" -o /dev/null
 [[ "$html" =~ href=\"(/assets/index-[a-zA-Z0-9_-]+\.css)\" ]]
 curl -fsS --max-time 10 "$base${BASH_REMATCH[1]}" -o /dev/null
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    compose exec -T app test -r /run/secrets/model_key
+    compose exec -T db test ! -e /run/secrets/model_key
     node deploy/check-ui.mjs "$base" "$project"
+    [[ "$(cat "$scratch/requests")" == $'test-chat\ntest-vector' ]]
+    [[ "$(sql "SELECT count(*) FROM model_call WHERE status = 'SUCCEEDED' AND attempt = 1")" == 2 ]]
+    [[ "$(sql "SELECT count(*) FROM model_provider WHERE auth_type='BEARER' AND version=1 AND ciphertext IS NOT NULL")" == 1 ]]
 fi
 echo 'Compose OK: PostgreSQL, pgvector, Flyway, health, UI and non-root runtime.'

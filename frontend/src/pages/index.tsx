@@ -10,6 +10,7 @@ import { AccountFields, PasswordField } from './fields';
 import './index.css';
 
 const Users = lazy(() => import('./users'));
+const Models = lazy(() => import('./models'));
 
 const labels = {
   loading: '正在检查服务状态',
@@ -49,6 +50,7 @@ function HealthStatus() {
 export default function Home() {
   const [session, setSession] = useState<Session>();
   const [editing, setEditing] = useState(false);
+  const [showModels, setShowModels] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -59,6 +61,7 @@ export default function Home() {
   const refresh = useCallback((message = '') => {
     setSession(undefined);
     setEditing(false);
+    setShowModels(false);
     setNotice(message);
     setError('');
   }, []);
@@ -151,9 +154,14 @@ export default function Home() {
         </main>
       ) : managing ? (
         <main className="management">
+          <fieldset className="management-nav" aria-label="团队管理">
+            <button type="button" aria-pressed={!showModels} onClick={() => setShowModels(false)}>账号管理</button>
+            <button type="button" aria-pressed={showModels} onClick={() => setShowModels(true)}>模型管理</button>
+          </fieldset>
           {feedback}
-          <Suspense fallback={<Spin aria-label="正在加载账号管理" />}>
-            <Users token={session.token} onSessionChange={refresh} />
+          <Suspense fallback={<Spin aria-label="正在加载管理页面" />}>
+            {showModels ? <Models token={session.token} onSessionChange={refresh} />
+              : <Users token={session.token} onSessionChange={refresh} />}
           </Suspense>
         </main>
       ) : (
