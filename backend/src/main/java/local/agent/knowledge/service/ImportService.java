@@ -11,6 +11,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import local.agent.knowledge.api.KnowledgeException;
 import local.agent.knowledge.entity.KnowledgeDocument;
@@ -39,6 +40,7 @@ public class ImportService {
     private final ImportWorker worker;
     private final ThreadPoolExecutor executor;
     private final Semaphore slots;
+    private Thread expirations;
 
     ImportService(KnowledgeService service, KnowledgeDocumentRepository documents, KnowledgeTaskRepository tasks,
             EmbeddingService embeddings, FileStorage files, KnowledgeSettings settings, TransactionTemplate transaction,
@@ -58,8 +60,37 @@ public class ImportService {
         metrics.gauge("knowledge.imports.queued", executor, pool -> pool.getQueue().size());
     }
 
+    private record Queued(UUID id, long deadline, Runnable action) implements Runnable {
+        public void run() { action.run(); }
+    }
+
+    @PostConstruct
+    void watchQueue() {
+        // A rebuild may take hours. Expire waiting imports even when no worker is available.
+        expirations = Thread.ofVirtual().name("knowledge-expirations").start(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    Thread.sleep(settings.capacityPoll());
+                } catch (InterruptedException stopped) {
+                    return;
+                }
+                for (var item : executor.getQueue().toArray()) {
+                    if (item instanceof Queued job && job.deadline() - System.nanoTime() <= 0
+                            && executor.remove(job)) {
+                        try {
+                            worker.fail(job.id(), 7012, false, null);
+                        } finally {
+                            slots.release();
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     @PreDestroy
     void stop() {
+        expirations.interrupt();
         executor.shutdownNow();
     }
 
@@ -121,7 +152,7 @@ public class ImportService {
                 case RejectedExecutionException e -> new KnowledgeException(7009);
                 default -> new KnowledgeException(1099);
             };
-            if (registration != null) worker.fail(registration.task(), error.code(), false, false);
+            if (registration != null) worker.fail(registration.task().id(), error.code(), false, null);
             if (error.code() == 1099 && failure instanceof RuntimeException e) throw e;
             throw error;
         } finally {
@@ -134,13 +165,13 @@ public class ImportService {
         var context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 auth.getPrincipal(), null, auth.getAuthorities()));
-        executor.execute(new DelegatingSecurityContextRunnable(() -> {
+        executor.execute(new Queued(taskId, deadline, new DelegatingSecurityContextRunnable(() -> {
             try {
                 worker.run(taskId, deadline);
             } finally {
                 slots.release();
             }
-        }, context));
+        }, context)));
     }
 
     static final class LimitedInput extends FilterInputStream {

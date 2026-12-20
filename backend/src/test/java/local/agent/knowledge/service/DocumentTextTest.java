@@ -58,6 +58,18 @@ class DocumentTextTest {
         }
     }
 
+    @Test
+    void partialUsageIsNeverReportedAsATotal() {
+        var usage = new ImportWorker.Usage();
+        assertThat(usage.total()).isNull();
+        usage.add(3L);
+        usage.add(2L);
+        assertThat(usage.total()).isEqualTo(5L);
+        usage.add(null);
+        usage.add(5L);
+        assertThat(usage.total()).isNull();
+    }
+
     private List<String> split(String s) {
         return DocumentText.split(s.getBytes(UTF_8), 800, 200, 512);
     }

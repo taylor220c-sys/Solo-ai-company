@@ -54,7 +54,13 @@ public class KnowledgeDocument {
     }
 
     public void retry() { state = "PENDING"; }
-    public void finish(boolean success) { state = success ? "READY" : "FAILED"; }
+    public void finish(Integer error) {
+        state = switch (error) {
+            case null -> "READY";
+            case 7013 -> "INTERRUPTED";
+            default -> "FAILED";
+        };
+    }
 
     public void remove() {
         deletedAt = Instant.now();

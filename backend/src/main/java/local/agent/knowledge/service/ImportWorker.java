@@ -90,20 +90,39 @@ class ImportWorker {
         });
     }
 
+    // A provider can charge for a response even if its vectors cannot be published.
+    static final class Usage {
+        private Long total;
+        private boolean missing;
+
+        void add(Long tokens) {
+            if (tokens == null) missing = true;
+            else total = Math.addExact(total == null ? 0L : total, tokens);
+        }
+
+        Long total() { return missing ? null : total; }
+    }
+
     void run(UUID id, long deadline) {
-        KnowledgeTask task = tasks.findById(id).orElseThrow();
+        KnowledgeTask task;
+        var usage = new Usage();
         try {
+            task = tasks.findById(id).orElseThrow();
             awaitCapacity(task, deadline);
-            transaction.executeWithoutResult(tx -> locked(task, "QUEUED").task().start());
+            transaction.executeWithoutResult(tx -> {
+                var write = locked(task, "QUEUED");
+                remaining(deadline);
+                write.task().start();
+            });
             if (task.rebuild()) {
                 var page = PageRequest.of(0, settings.batchSize());
                 var batch = documents.findByBaseIdAndStateOrderById(task.baseId(), "READY", page);
                 while (!batch.isEmpty()) {
-                    for (var doc : batch) process(task, doc, deadline);
+                    for (var doc : batch) process(task, doc, deadline, usage);
                     batch = documents.published(task.baseId(), batch.getLast().id(), page);
                 }
             } else {
-                process(task, service.document(task.baseId(), task.documentId()), deadline);
+                process(task, service.document(task.baseId(), task.documentId()), deadline, usage);
             }
             authorize(task);
             embeddings.check(task.embeddingModelId());
@@ -111,7 +130,7 @@ class ImportWorker {
             transaction.executeWithoutResult(tx -> {
                 var write = locked(task, "RUNNING");
                 remaining(deadline);
-                finish(write, null, false, false);
+                finish(write, null, false, usage.total());
             });
         } catch (RuntimeException e) {
             int code = switch (e) {
@@ -125,7 +144,7 @@ class ImportWorker {
             if (code == 1099) log.error("Import {} failed ({})", id, e.getClass().getSimpleName());
             boolean interrupted = Thread.interrupted();
             try {
-                fail(task, code, unknown, unknown || code >= 2006 && code < 3000 || code == 7011);
+                fail(id, code, unknown, unknown ? null : usage.total());
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
             }
@@ -147,17 +166,26 @@ class ImportWorker {
         }
     }
 
-    void fail(KnowledgeTask expected, int code, boolean unknown, boolean usageIncomplete) {
-        transaction.executeWithoutResult(tx -> {
-            var base = bases.lock(expected.baseId()).orElseThrow();
-            var task = tasks.findById(expected.id()).orElseThrow();
-            if (task.finishedAt() != null || !task.baseId().equals(base.id())
-                    || !task.spaceId().equals(base.spaceId())) return;
-            finish(new Write(base, task), code, unknown, usageIncomplete);
-        });
+    void fail(UUID id, int code, boolean unknown, Long totalTokens) {
+        // Retry only the local, conditional terminal write. Never resubmit an embedding request.
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                var expected = tasks.findById(id).orElseThrow();
+                transaction.executeWithoutResult(tx -> {
+                    var base = bases.lock(expected.baseId()).orElseThrow();
+                    var task = tasks.findById(id).orElseThrow();
+                    if (task.finishedAt() != null || !task.baseId().equals(base.id())
+                            || !task.spaceId().equals(base.spaceId())) return;
+                    finish(new Write(base, task), code, unknown, totalTokens);
+                });
+                return;
+            } catch (RuntimeException e) {
+                log.error("Could not finalize import {} on attempt {} ({})", id, attempt, e.getClass().getSimpleName());
+            }
+        }
     }
 
-    private void finish(Write write, Integer code, boolean unknown, boolean usageIncomplete) {
+    private void finish(Write write, Integer code, boolean unknown, Long totalTokens) {
         var task = write.task();
         if (task.rebuild()) {
             write.base().finishRebuild(code == null);
@@ -166,9 +194,9 @@ class ImportWorker {
             if (!doc.state().equals("PENDING") && !(code != null && doc.state().equals("UPLOADING"))) {
                 throw new KnowledgeException(7005);
             }
-            doc.finish(code == null);
+            doc.finish(code);
         }
-        task.finish(code, unknown, usageIncomplete);
+        task.finish(code, unknown, totalTokens);
         write.base().bump();
     }
 
@@ -205,7 +233,7 @@ class ImportWorker {
 
     private record Row(int ordinal, String content, String embedding) {}
 
-    private void process(KnowledgeTask task, KnowledgeDocument doc, long deadline) {
+    private void process(KnowledgeTask task, KnowledgeDocument doc, long deadline, Usage usage) {
         remaining(deadline);
         List<String> parts;
         try (var input = files.open(doc.fileId())) {
@@ -231,11 +259,15 @@ class ImportWorker {
             try {
                 result = embeddings.models.embed(task.embeddingModelId(), input, remaining(deadline));
             } catch (ModelException e) {
-                if (e.code() != 2005) throw EmbeddingService.translate(e);
+                if (e.code() != 2005) {
+                    usage.add(null);
+                    throw EmbeddingService.translate(e);
+                }
                 // The model service only returns 2005 when no attempt was dispatched.
                 pause(deadline);
                 continue;
             }
+            usage.add(result.usage().inputTokens());
             authorize(task);
             remaining(deadline);
             int dimension = EmbeddingService.dimension(result.values(), input.size());
@@ -257,7 +289,7 @@ class ImportWorker {
                 if (chunks.append(base.id(), doc.id(), task.id(), base.spaceId(), dimension, payload) != rows.size()) {
                     throw new IllegalStateException("Incomplete batch");
                 }
-                write.task().progress(rows.size(), last, result.usage().inputTokens());
+                write.task().progress(rows.size(), last, usage.total());
             });
             start = end;
         }

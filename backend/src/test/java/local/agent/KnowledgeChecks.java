@@ -23,7 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** V4 data, real multipart requests, two model endpoints and a restored copy of the deployment. */
 final class KnowledgeChecks {
-    static final Duration WAIT_LIMIT = Duration.ofMillis(250);
+    static final Duration WAIT_LIMIT = Duration.ofSeconds(1);
     private static final JsonMapper JSON = new JsonMapper();
     private static final String BASES = "/knowledge-bases";
     private static final String NAME = "团队🌏.md";
@@ -219,6 +219,7 @@ final class KnowledgeChecks {
         assertThat(endpoint.inputs.getFirst()).hasSize(16);
         assertThat(endpoint.inputs.getLast()).containsExactly(KnowledgeTestEndpoint.TAIL);
         assertThat(failed.get("chunkCount").intValue()).isEqualTo(16);
+        assertThat(failed.get("inputTokens").intValue()).as("include usage for rejected vectors").isEqualTo(17);
         ask("未发布", null);
         endpoint.expectCalls(2, 1);
 
@@ -253,6 +254,28 @@ final class KnowledgeChecks {
     }
 
     private void verifyGrounding() throws Exception {
+        // Verify the application query itself in addition to the independent pgvector probe.
+        var base = UUID.fromString(baseId);
+        var doc = UUID.fromString(document);
+        var space = UUID.fromString(base().get("spaceId").stringValue());
+        for (String bad : List.of("dimension", "model", "space", "failed")) {
+            UUID task = UUID.randomUUID();
+            UUID taskSpace = bad.equals("space") ? UUID.randomUUID() : space;
+            boolean failed = bad.equals("failed");
+            db.update("""
+                    INSERT INTO knowledge_task (id, base_id, document_id, owner_id, kind, status, space_id,
+                        embedding_model_id, split_chars, finished_at, error_code)
+                    VALUES (?, ?, ?, gen_random_uuid(), 'IMPORT', ?, ?, ?, 800, now(), ?)
+                    """, task, base, doc, failed ? "FAILED" : "SUCCEEDED", taskSpace,
+                    bad.equals("model") ? replacement : embedding, failed ? 7011 : null);
+            db.update("""
+                    INSERT INTO knowledge_chunk (id, base_id, document_id, task_id, space_id, ordinal,
+                        content, dimension, embedding)
+                    VALUES (gen_random_uuid(), ?, ?, ?, ?, 2, 'excluded', ?, cast(? as vector))
+                    """, base, doc, task, taskSpace, bad.equals("dimension") ? 3 : 2,
+                    bad.equals("dimension") ? "[1,0,0]" : "[1,0]");
+            admin.get(path + "/tasks?cursor=" + task).expect(400, 7000);
+        }
         String request = ask(QUESTION, SOURCES);
         endpoint.expectCalls(7, 2);
         assertThat(endpoint.inputs.getLast().equals(List.of(QUESTION))).as("only current question embedded").isTrue();
@@ -374,7 +397,7 @@ final class KnowledgeChecks {
             endpoint.release.countDown();
         }
         admin.signIn("owner", adminPassword);
-        finished(task, 7014);
+        assertThat(finished(task, 7014).get("inputTokens").intValue()).isOne();
         assertThat(db.queryForObject("SELECT state FROM knowledge_document WHERE id = ?", String.class,
                 UUID.fromString(task.get("documentId").stringValue()))).isEqualTo("FAILED");
         endpoint.expectCalls(10, 3);
@@ -497,7 +520,8 @@ final class KnowledgeChecks {
             admin.upload(excess + "/documents", 0, NAME, FILE).expect(429, 7009);
             assertThat(admin.get(excess + "/tasks").ok().get("list").isEmpty()).isTrue();
             // The rebuild has a separate budget. Keep the only worker busy for the whole import deadline.
-            Thread.sleep(WAIT_LIMIT);
+            assertThat(finished(waiting, queued, 7012).get("startedAt").isNull()).isTrue();
+            assertThat(base().get("state").stringValue()).isEqualTo("REBUILDING");
         } finally {
             endpoint.resume.countDown();
         }

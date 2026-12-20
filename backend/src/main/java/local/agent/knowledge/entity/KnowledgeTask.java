@@ -80,20 +80,23 @@ public class KnowledgeTask {
         status = "RUNNING";
     }
 
-    public void progress(int count, boolean endOfDocument, Long tokens) {
-        if (chunkCount == 0) inputTokens = tokens;
-        else if (tokens == null) inputTokens = null;
-        else if (inputTokens != null) inputTokens = Math.addExact(inputTokens, tokens);
+    public void progress(int count, boolean endOfDocument, Long totalTokens) {
+        inputTokens = totalTokens;
         chunkCount = Math.addExact(chunkCount, count);
         if (endOfDocument) documentCount++;
     }
 
-    public void finish(Integer error, boolean unknown, boolean usageIncomplete) {
+    public void finish(Integer error, boolean unknown, Long totalTokens) {
         finishedAt = Instant.now();
         durationMs = Math.max(0L, java.time.Duration.between(createdAt, finishedAt).toMillis());
         errorCode = error;
         remoteUnknown = unknown;
-        if (usageIncomplete) inputTokens = null;
-        status = error == null ? "SUCCEEDED" : error == 7012 ? "TIMED_OUT" : "FAILED";
+        inputTokens = totalTokens;
+        status = switch (error) {
+            case null -> "SUCCEEDED";
+            case 7012 -> "TIMED_OUT";
+            case 7013 -> "INTERRUPTED";
+            default -> "FAILED";
+        };
     }
 }
