@@ -65,6 +65,9 @@ sql() {
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='1' AND success")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='2' AND success")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='3' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='4' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM agent_config")" == 0 ]]
+[[ "$(sql "SELECT count(*) FROM conversation_session")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM model_provider")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM platform_user")" == 0 ]]
 [[ "$(sql "SELECT extversion FROM pg_extension WHERE extname='vector'")" == 1.0.0 ]]
@@ -83,8 +86,11 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     compose exec -T app test -r /run/secrets/model_key
     compose exec -T db test ! -e /run/secrets/model_key
     node deploy/check-ui.mjs "$base" "$project"
-    [[ "$(cat "$scratch/requests")" == $'test-chat\ntest-vector' ]]
-    [[ "$(sql "SELECT count(*) FROM model_call WHERE status = 'SUCCEEDED' AND attempt = 1")" == 2 ]]
+    [[ "$(cat "$scratch/requests")" == $'test-chat\ntest-vector\nstream\nstream' ]]
+    [[ "$(sql "SELECT count(*) FROM model_call WHERE NOT streaming AND status = 'SUCCEEDED' AND attempt = 1")" == 2 ]]
+    [[ "$(sql "SELECT count(*) FROM model_call WHERE streaming AND status = 'SUCCEEDED' AND attempt = 1")" == 1 ]]
+    [[ "$(sql "SELECT count(*) FROM model_call WHERE streaming AND status = 'CANCELLED' AND attempt = 1")" == 1 ]]
+    [[ "$(sql "SELECT count(*) FROM conversation_turn WHERE status = 'CANCELLED' AND assistant_text LIKE '保留部分回复%'")" == 1 ]]
     [[ "$(sql "SELECT count(*) FROM model_provider WHERE auth_type='BEARER' AND version=1 AND ciphertext IS NOT NULL")" == 1 ]]
 fi
 echo 'Compose OK: PostgreSQL, pgvector, Flyway, health, UI and non-root runtime.'

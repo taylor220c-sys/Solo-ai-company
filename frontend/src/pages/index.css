@@ -99,6 +99,22 @@ nav {
 .field, form .ant-alert, .auth-body > .ant-alert { margin-top: 20px; }
 .field label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
 .field small { display: block; margin-top: 6px; font-size: 13px; }
+.choice {
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 14px;
+  color: inherit;
+  background: white;
+  border: 1px solid #ccd9d5;
+  border-radius: 9px;
+  text-overflow: ellipsis;
+}
+.choice:focus-visible { outline: 2px solid #12614e; }
+.choice:disabled { background: #f4f7f6; color: #526a62; }
+.choice + .ant-pagination { margin-top: 8px; justify-content: flex-end; }
+.choice + [role=alert] { color: #9c3030; }
 .actions { margin-top: 28px; justify-content: flex-end; }
 dl { display: grid; grid-template-columns: 80px 1fr; gap: 14px; margin: 32px 0; }
 dd, .confirm strong { overflow-wrap: anywhere; font-weight: 600; }
@@ -111,7 +127,7 @@ dd, .confirm strong { overflow-wrap: anywhere; font-weight: 600; }
 .heading, .section-title { justify-content: space-between; }
 .management-nav {
   display: flex;
-  gap: 24px;
+  gap: clamp(10px, 3vw, 24px);
   margin: 0 0 28px;
   padding: 0;
   border: 0;
@@ -185,7 +201,13 @@ td:last-child button { padding-inline: 0; }
 }
 
 @media (max-width: 520px) {
+  .management-nav { font-size: 14px; min-width: 0; flex-wrap: wrap; }
+  .management-nav button { padding-inline: 0; }
   .health { width: 100%; }
   .health [role=status] { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .health small { padding-left: 0; }
 }
+
+.agents td button + button { margin-left: 14px; }
+.agents td:last-child { white-space: nowrap; }
+.agents time { font-size: 13px; color: #5f736e; }

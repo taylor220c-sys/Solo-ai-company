@@ -12,7 +12,7 @@
     "dev": "vite",
     "audit:deps": "npm audit --include=dev --audit-level=high --registry=https://registry.npmjs.org/",
     "lint": "biome lint src vite.config.ts && tsc --noEmit",
-    "test": "node --test src/health.test.mjs src/platform.test.mjs src/model.test.mjs",
+    "test": "node --test src/health.test.mjs src/platform.test.mjs src/model.test.mjs src/agent.test.mjs src/conversation.test.mjs",
     "build": "vite build"
   },
   "dependencies": {

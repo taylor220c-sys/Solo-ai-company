@@ -34,6 +34,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.testcontainers.junit.jupiter.Container;
@@ -87,6 +88,11 @@ class ApplicationIntegrationTest {
                 assertThat(migrated.next()).isTrue();
                 assertThat(migrated.getInt(1)).isEqualTo(1);
             }
+            try (var migrated = statement.executeQuery(
+                    "SELECT count(*) FROM flyway_schema_history WHERE version = '4' AND success")) {
+                assertThat(migrated.next()).isTrue();
+                assertThat(migrated.getInt(1)).isEqualTo(1);
+            }
         }
     }
 
@@ -124,7 +130,12 @@ class ApplicationIntegrationTest {
                     "UPDATE model_provider SET base_url = 'https://example.invalid' WHERE name = 'test'",
                     "UPDATE model_config SET provider_id = gen_random_uuid() WHERE remote_model = 'test'",
                     "UPDATE model_call SET owner_id = gen_random_uuid() WHERE attempt = 1",
-                    "DELETE FROM model_call WHERE attempt = 1")) {
+                    "DELETE FROM model_call WHERE attempt = 1",
+                    "DELETE FROM agent_config WHERE name = 'test'",
+                    "UPDATE agent_run SET system_prompt = 'x' WHERE status = 'RUNNING'",
+                    "UPDATE conversation_session SET owner_id = gen_random_uuid() WHERE last_turn_no = 0",
+                    "UPDATE conversation_turn SET user_text = 'x' WHERE turn_no = 1",
+                    "DELETE FROM conversation_turn WHERE turn_no = 1")) {
                 assertThatThrownBy(() -> db.update(sql)).rootCause()
                         .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("42501"));
             }
@@ -280,6 +291,38 @@ class ApplicationIntegrationTest {
         secrets.check(output.getAll());
     }
 
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void upgradeFromV3ThenStreamPrivateConversations(CapturedOutput output) throws Exception {
+        var credentials = new AccountBrowser.Secrets();
+        var password = credentials.password();
+        var url = DATABASE.getJdbcUrl().replace("/app", "/conversation_upgrade");
+        var owner = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+        new JdbcTemplate(owner).execute("CREATE DATABASE conversation_upgrade");
+        owner.setUrl(url);
+        Flyway.configure().dataSource(owner).target("3").load().migrate();
+        var db = new JdbcTemplate(owner);
+        try (var endpoint = new ConversationTestEndpoint(credentials.apiKey()); var client = HttpClient.newHttpClient()) {
+            var tests = new ConversationChecks(db, endpoint, credentials, client);
+            tests.seedV3(password);
+            migrateTwice(url);
+            String[] args = {"--server.port=0", "--spring.datasource.url=" + url,
+                    "--spring.datasource.username=app_runtime", "--spring.datasource.password=" + RUNTIME_PASSWORD,
+                    "--platform.model.allowed-urls=" + endpoint.baseUrl(), "--platform.model.allow-loopback=true",
+                    "--platform.model.calls.backoff=10ms", "--platform.conversation.heartbeat=100ms"};
+            try (var app = SpringApplication.run(Application.class, args)) {
+                tests.check(app, password);
+            }
+            try (var restarted = SpringApplication.run(Application.class, args)) {
+                tests.checkRecovery(restarted, password);
+            }
+        }
+        credentials.check(output.getAll());
+        assertThat(output.getAll().contains(ConversationChecks.PROMPT)
+                || output.getAll().contains(ConversationChecks.QUESTION.split("\n")[0]))
+                .as("no private prompts in logs").isFalse();
+    }
+
     private static UUID register(AccountBrowser admin, UUID provider, String kind) throws Exception {
         var input = Map.of("providerId", provider, "remoteModel", "same", "kind", kind);
         var model = admin.post("/models", input).expect(201, 200);
@@ -422,7 +465,7 @@ class ApplicationIntegrationTest {
         }
     }
 
-    private static <T> List<T> race(Callable<T> left, Callable<T> right) throws Exception {
+    static <T> List<T> race(Callable<T> left, Callable<T> right) throws Exception {
         var start = new CyclicBarrier(2);
         var other = new FutureTask<>(() -> {
             start.await(10, TimeUnit.SECONDS);

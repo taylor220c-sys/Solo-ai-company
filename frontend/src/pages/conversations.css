@@ -1,0 +1,140 @@
+.chat-page {
+  margin-block: 32px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.conversation-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 27%) minmax(0, 1fr);
+  gap: 20px;
+  height: clamp(520px, 100dvh - 230px, 920px);
+}
+.chat-page:not(:has(.management-nav)) .conversation-layout {
+  height: clamp(520px, 100dvh - 150px, 920px);
+}
+.conversation-layout .section-title { padding: 18px 22px; }
+.conversation-layout aside fieldset, .thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.conversation-layout aside fieldset { border: 0; padding: 0; margin: 0; height: 100%; }
+.chat-start {
+  padding: 24px 22px;
+  background: linear-gradient(130deg, #fff, #eff9f4);
+  border-bottom: 1px solid #e1ebe6;
+}
+.chat-start h1 { font-size: 24px; }
+.chat-start .field { margin: 16px 0 12px; }
+.history-list, .feed { overflow-y: auto; overscroll-behavior: contain; }
+.history-list { padding: 0 12px 12px; }
+.history-list > button[aria-pressed] {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  border-radius: 10px;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.history-list > button[aria-pressed]:disabled { cursor: default; }
+.history-list > button[aria-pressed]:enabled:hover { background: #f4f8f6; }
+.history-list > button[aria-pressed=true], .history-list > button[aria-pressed=true]:enabled:hover {
+  background: #eaf6ef;
+  color: #115846;
+}
+.history-list strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.history-list time, .history-list p { color: #5f736e; font-size: 13px; }
+.history-list p { padding: 0 10px; }
+.welcome {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  flex: 1;
+  padding: 32px 16px;
+  text-align: center;
+  background: radial-gradient(ellipse at center, #f2faf6, transparent 64%);
+}
+.welcome h2 { margin-top: 10px; font-size: 22px; }
+.welcome p { font-size: 14px; color: #5f736e; }
+.thread > .section-title { border-bottom: 1px solid #e7eee9; }
+.thread h2 { overflow-wrap: anywhere; }
+.thread .section-title > div { min-width: 0; }
+.thread .section-title button { flex: none; }
+.feed {
+  flex: 1;
+  padding: 24px clamp(16px, 4vw, 36px);
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+.feed article, .feed .welcome { flex-shrink: 0; }
+.feed .older { align-self: center; }
+.user-text, .assistant-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.8;
+}
+.user-text {
+  width: fit-content;
+  max-width: 85%;
+  padding: 10px 16px;
+  margin-left: auto;
+  background: #e8f5ee;
+  border-radius: 14px 14px 2px 14px;
+}
+.reply {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 20px;
+}
+.reply small { display: block; line-height: 28px; }
+.reply small.turn-error { color: #8c550a; }
+.composer {
+  margin: 12px 22px 22px;
+  border: 1px solid #ccd9d5;
+  border-radius: 14px;
+  padding: 12px;
+}
+.composer:focus-within { border-color: #12614e; box-shadow: 0 0 0 3px #edf6f1; }
+.composer textarea.ant-input:is(:focus, :hover, :disabled, :enabled) {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  resize: none;
+  padding: 2px 4px;
+  border-radius: 0;
+  font-size: 15px;
+}
+.send-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+.send-actions small { font-size: 12px; }
+.thread .send-actions button { flex: none; min-width: 78px; }
+
+@media (max-width: 800px) {
+  .chat-page { margin-block: 20px; }
+  .chat-page:not(:has(.management-nav)) .conversation-layout, .conversation-layout {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .chat-start { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 16px; }
+  .chat-start h1 { grid-column: 1/-1; font-size: 21px; }
+  .chat-start .field { margin: 0; }
+  .chat-start label { position: absolute; width: 1px; height: 1px; clip-path: inset(100%); overflow: hidden; }
+  .conversation-layout .section-title { padding: 12px 16px; }
+  .conversation-layout aside h2 { font-size: 15px; }
+  .history-list { display: flex; gap: 8px; overflow: auto; }
+  .history-list > button[aria-pressed] { flex: 0 0 154px; min-width: 0; background: #f6f8f7; padding: 8px 12px; }
+  .history-list strong { font-size: 14px; }
+  .history-list time { font-size: 12px; white-space: nowrap; }
+  .thread:has(.feed) { height: clamp(500px, 72dvh, 820px); }
+  .composer { margin: 12px; }
+  .composer textarea.ant-input:is(:focus, :hover, :disabled, :enabled) { font-size: 16px; }
+}

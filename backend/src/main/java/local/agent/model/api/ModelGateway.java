@@ -7,12 +7,15 @@ import java.util.concurrent.Flow;
 
 /** One model invocation, under the calling user's authorization and remaining time budget. */
 public interface ModelGateway {
+    record ChatLimits(int maxItems, int maxCharacters) {}
     record Message(String role, String text) {}
     record Usage(Long inputTokens, Long outputTokens) {}
     record Reply(String text, Usage usage) {}
     record Chunk(String text, boolean finished, Usage usage) {}
     record Vectors(List<float[]> values, Usage usage) {}
 
+    /** Validate the configured chat target locally, without making a provider request. */
+    ChatLimits checkChatModel(UUID modelId);
     Reply chat(UUID modelId, List<Message> messages, Duration remaining);
     Flow.Publisher<Chunk> stream(UUID modelId, List<Message> messages, Duration remaining);
     Vectors embed(UUID modelId, List<String> texts, Duration remaining);

@@ -16,7 +16,31 @@ const server = createServer(async (req, res) => {
     res.writeHead(400).end();
     return;
   }
-  appendFileSync(directory + '/requests', body.model + '\n');
+  const streaming = chat && body.stream === true;
+  appendFileSync(directory + '/requests', streaming ? 'stream\n' : body.model + '\n');
+  if (streaming) {
+    const event = (delta, finish_reason) => res.write('data: ' + JSON.stringify({
+      id: 'check', object: 'chat.completion.chunk', created: 1, model: body.model,
+      choices: [{ index: 0, delta, finish_reason }],
+    }) + '\n\n');
+    res.setHeader('Content-Type', 'text/event-stream');
+    if (body.messages.at(-1).content === '停止测试') {
+      event({ role: 'assistant', content: '保留部分回复' });
+      // Keep writing until Chrome stops the stream and the application closes this exact request.
+      const pulse = setInterval(() => event({ content: '。' }), 125);
+      const timeout = setTimeout(() => res.end(), 30_000);
+      res.once('close', () => {
+        clearInterval(pulse);
+        clearTimeout(timeout);
+      });
+    } else {
+      event({ role: 'assistant', content: '模拟回复' });
+      event({ content: '🌏<em>纯文本</em>' });
+      event({}, 'stop');
+      res.end('data: [DONE]\n\n');
+    }
+    return;
+  }
   res.setHeader('Content-Type', 'application/json');
   res.end(JSON.stringify(chat ? {
     id: 'check', object: 'chat.completion', created: 1, model: body.model,

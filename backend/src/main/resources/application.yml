@@ -1,4 +1,7 @@
 spring:
+  mvc:
+    async:
+      request-timeout: 210s
   threads:
     virtual:
       enabled: true
@@ -21,6 +24,19 @@ server:
     max-http-form-post-size: 16KB
 
 platform:
+  agent:
+    max-prompt-characters: 4096
+    max-body-bytes: 65536
+  conversation:
+    max-body-bytes: 65536
+    max-text-characters: 8192
+    max-reply-characters: 32768
+    history-turns: 8
+    heartbeat: 10s
+    write-timeout: 30s
+    global: ${platform.model.calls.global}
+    per-user: ${platform.model.calls.per-user}
+    total: ${platform.model.calls.total}
   auth:
     temporary-lifetime: 24h
     iterations: 600000

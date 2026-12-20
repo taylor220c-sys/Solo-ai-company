@@ -84,6 +84,13 @@ public class ModelCallService implements ModelGateway {
     }
 
     @Override
+    public ChatLimits checkChatModel(UUID modelId) {
+        authorized(false);
+        target(modelId, "CHAT");
+        return new ChatLimits(settings.maxItems(), settings.maxCharacters());
+    }
+
+    @Override
     public Reply chat(UUID id, List<Message> messages, Duration remaining) {
         long deadline = deadline(remaining);
         var owner = authorized(false);

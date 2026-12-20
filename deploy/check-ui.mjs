@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
+import { setTimeout as wait } from 'node:timers/promises';
 
 const base = process.argv[2];
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
@@ -40,7 +41,7 @@ async function updatePassword(action, username, password) {
 
 test('部署者在终端初始化管理员', () => updatePassword('init-admin', 'stageadmin', initial));
 
-test('管理员改密、模型管理及模拟调用、账号管理与部署者重置密码后登录', async (t) => {
+test('管理员改密、模型管理、Agent 配置、私人流式对话、账号管理与部署者重置密码后登录', async (t) => {
   const { HOME, PATH, CHROMEWEBDRIVER } = process.env;
   const executable = CHROMEWEBDRIVER ? `${CHROMEWEBDRIVER}/chromedriver` : 'chromedriver';
   const driver = spawn(executable, ['--port=0'], {
@@ -63,7 +64,7 @@ test('管理员改密、模型管理及模拟调用、账号管理与部署者�
   // Only report the operation and selector. Driver responses can contain form values.
   async function command(path, body, label) {
     const response = await fetch(endpoint + path, {
-      method: body ? 'POST' : 'DELETE',
+      method: body ? 'POST' : path === '' ? 'DELETE' : 'GET',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(30_000),
@@ -84,11 +85,11 @@ test('管理员改密、模型管理及模拟调用、账号管理与部署者�
     return '/element/' + element['element-6066-11e4-a52e-4f735466cecf'];
   }
   async function fill(name, text) {
-    const field = await find(`//input[@name="${name}" and not(@type="hidden")]`);
+    const field = await find(`//*[self::input or self::textarea][@name="${name}" and not(@type="hidden") and not(@disabled)]`);
     await command(field + '/value', { text }, name);
   }
   async function click(label, scope = '') {
-    const button = await find(`${scope}//button[normalize-space(.)="${label}"]`);
+    const button = await find(`${scope}//button[normalize-space(.)="${label}" and not(@disabled)]`);
     await command(button + '/click', {}, label);
   }
   async function login(username, password) {
@@ -103,6 +104,10 @@ test('管理员改密、模型管理及模拟调用、账号管理与部署者�
   async function choose(value) {
     const label = await find(`${dialog}//label[.//input[@type="radio" and @value="${value}"]]`);
     await command(label + '/click', {}, value);
+  }
+  async function select(name, label) {
+    const option = await find(`//select[@name="${name}"]/option[normalize-space(.)="${label}"]`);
+    await command(option + '/click', {}, name);
   }
   async function checkModels() {
     const local = process.env.MODEL_ALLOWED_URLS.split(',')[0];
@@ -164,6 +169,56 @@ test('管理员改密、模型管理及模拟调用、账号管理与部署者�
     await find('//h1[.="账号管理"]');
   }
 
+  async function checkAgentAndChat() {
+    await click('Agent 管理');
+    await click('创建 Agent');
+    await find(dialog);
+    await fill('name', '测试助手');
+    await select('providerId', '内网模拟');
+    await select('modelId', 'test-chat');
+    await fill('systemPrompt', '用于部署检查');
+    await click('保存 Agent', dialog);
+    const row = '//tr[th="测试助手" and not(//*[@role="dialog"])]';
+    await find(row);
+
+    await click('对话');
+    await select('agentId', '测试助手');
+    await click('新建会话');
+    const history = '//aside[@aria-label="历史会话"]//button[.//strong[.="测试助手"]]';
+    await find(history);
+    await fill('text', '流式测试');
+    await click('发送');
+    const success = '//article[@data-status="SUCCEEDED"]//p[.="模拟回复🌏<em>纯文本</em>"]';
+    await find(success);
+    await fill('text', '停止测试');
+    await click('发送');
+    await find('//article//p[starts-with(., "保留部分回复")]');
+    await click('停止生成');
+    await find('//button[.="刷新记录" and not(@disabled)]');
+
+    // Leave the conversation, change availability and reopen it from server history.
+    await click('Agent 管理');
+    await click('停用', row);
+    await click('确认停用', dialog);
+    await click('恢复', row);
+    await click('确认恢复', dialog);
+    await find(row + '//button[.="停用"]');
+    await click('对话');
+    await command(await find(history) + '/click', {}, '历史会话');
+    await find(success);
+    // Stopping fetch and committing the cancellation happen asynchronously. Only refresh history.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await find('//button[.="刷新记录" and not(@disabled)]');
+      const turn = await find('//article[p="停止测试"]');
+      if (await command(turn + '/attribute/data-status', undefined, '生成状态') !== 'RUNNING') break;
+      await wait(250);
+      await click('刷新记录');
+    }
+    await find('//article[@data-status="CANCELLED"]//p[starts-with(., "保留部分回复")]');
+    await click('账号管理');
+    await find('//h1[.="账号管理"]');
+  }
+
   try {
     const permanent = randomUUID();
     const temporary = randomUUID();
@@ -177,6 +232,7 @@ test('管理员改密、模型管理及模拟调用、账号管理与部署者�
     await login('stageadmin', permanent);
     await find('//h1[.="账号管理"]');
     await checkModels();
+    await checkAgentAndChat();
     await click('创建账号');
     await find(dialog);
     await fill('username', 'stageuser');

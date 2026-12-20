@@ -47,6 +47,9 @@ class SecurityConfiguration {
     private static final RequestMatcher LOGIN_POST = pathPattern(POST, LOGIN);
     private static final RequestMatcher TOKEN = pathPattern(GET, "/api/v1/csrf-tokens/current");
     private static final RequestMatcher MANAGE = new OrRequestMatcher(
+            pathPattern(GET, "/api/v1/agents"), pathPattern(POST, "/api/v1/agents"),
+            pathPattern(GET, "/api/v1/agents/{id}"), pathPattern(PUT, "/api/v1/agents/{id}"),
+            pathPattern(PUT, "/api/v1/agents/{id}/status"),
             pathPattern(GET, "/api/v1/users"), pathPattern(POST, "/api/v1/users"),
             pathPattern(PUT, "/api/v1/users/{id}/status"),
             pathPattern(GET, "/api/v1/model-providers"), pathPattern(POST, "/api/v1/model-providers"),
@@ -55,7 +58,13 @@ class SecurityConfiguration {
             pathPattern(GET, "/api/v1/models"), pathPattern(POST, "/api/v1/models"),
             pathPattern(PUT, "/api/v1/models/{id}/status"),
             pathPattern(POST, "/api/v1/models/{id}/test-connection"));
-    private static final RequestMatcher PROTECTED = new OrRequestMatcher(MANAGE,
+    private static final RequestMatcher AFTER_PASSWORD_CHANGE = new OrRequestMatcher(MANAGE,
+            pathPattern(GET, "/api/v1/agent-options"),
+            pathPattern(GET, "/api/v1/conversations"), pathPattern(POST, "/api/v1/conversations"),
+            pathPattern(GET, "/api/v1/conversations/{id}/turns"),
+            pathPattern(GET, "/api/v1/conversations/{id}/turns/{requestId}"),
+            pathPattern(POST, "/api/v1/conversations/{id}/turns"));
+    private static final RequestMatcher PROTECTED = new OrRequestMatcher(AFTER_PASSWORD_CHANGE,
             pathPattern(GET, "/api/v1/sessions/current"), pathPattern(DELETE, "/api/v1/sessions/current"),
             pathPattern(POST, "/api/v1/users/current/change-password"));
 
@@ -138,7 +147,7 @@ class SecurityConfiguration {
                         fail(response, 1010);
                         return;
                     }
-                    if (MANAGE.matches(request) && session.identity().mustChangePassword()) {
+                    if (AFTER_PASSWORD_CHANGE.matches(request) && session.identity().mustChangePassword()) {
                         fail(response, 1005);
                         return;
                     }

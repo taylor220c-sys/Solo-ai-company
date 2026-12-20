@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 import org.springframework.context.ConfigurableApplicationContext;
 import tools.jackson.databind.JsonNode;
@@ -108,14 +109,33 @@ final class AccountBrowser {
         return request("DELETE", "/sessions/current", null);
     }
 
-    private Reply request(String method, String path, String body) throws IOException, InterruptedException {
+    Stream<String> stream(String path, Map<String, ?> body) throws IOException, InterruptedException {
+        var request = build("POST", path, JSON.writeValueAsString(body));
+        var response = http.send(request, HttpResponse.BodyHandlers.ofLines());
+        var lines = response.body();
+        try {
+            assertThat(response.statusCode()).as(path).isEqualTo(200);
+            assertThat(response.headers().firstValue("Cache-Control").orElse("")).contains("no-store");
+            assertThat(response.headers().firstValue("Content-Type").orElse("")).startsWith("text/event-stream");
+            return lines.peek(secrets::check);
+        } catch (AssertionError failure) {
+            lines.close();
+            throw failure;
+        }
+    }
+
+    private HttpRequest build(String method, String path, String body) {
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20));
         if (cookie != null) request.header("Cookie", cookie);
         if (csrf != null && !method.equals("GET")) request.header("X-CSRF-TOKEN", csrf);
         if (body != null) request.header("Content-Type", path.equals("/sessions")
                 ? "application/x-www-form-urlencoded" : "application/json");
         var publisher = body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body);
-        var response = http.send(request.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString());
+        return request.method(method, publisher).build();
+    }
+
+    private Reply request(String method, String path, String body) throws IOException, InterruptedException {
+        var response = http.send(build(method, path, body), HttpResponse.BodyHandlers.ofString());
         for (String header : response.headers().allValues("Set-Cookie")) {
             if (header.startsWith("JSESSIONID=")) {
                 cookie = header.split(";", 2)[0];

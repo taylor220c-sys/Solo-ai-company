@@ -92,7 +92,8 @@ class ModelCallServiceTest {
             @Override public Target resolve(UUID id) {
                 String route = id.equals(other) ? "ok" : scenario;
                 String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/" + route + "/v1";
-                return new Target(id, version.get(), 0, base, null, "demo", "CHAT");
+                String kind = "vector".equals(scenario) ? "EMBEDDING" : "CHAT";
+                return new Target(id, version.get(), 0, base, null, "demo", kind);
             }
         };
         var tx = new TransactionTemplate() {
@@ -106,6 +107,19 @@ class ModelCallServiceTest {
         release.countDown();
         server.stop(0);
         registry.close();
+    }
+
+    @Test
+    void checkingAChatModelVerifiesItsKindWithoutStartingAnAttempt() {
+        scenario = "ok";
+        var limits = service.checkChatModel(model);
+        assertThat(limits.maxItems()).isEqualTo(SETTINGS.maxItems());
+        assertThat(limits.maxCharacters()).isEqualTo(SETTINGS.maxCharacters());
+        scenario = "vector";
+        assertThat(assertThrows(ModelException.class, () -> service.checkChatModel(model)).code())
+                .isEqualTo(2000);
+        assertThat(calls.get()).isZero();
+        assertThat(states).isEmpty();
     }
 
     @Test

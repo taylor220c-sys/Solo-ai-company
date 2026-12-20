@@ -11,6 +11,9 @@ import './index.css';
 
 const Users = lazy(() => import('./users'));
 const Models = lazy(() => import('./models'));
+const Agents = lazy(() => import('./agents'));
+const Conversations = lazy(() => import('./conversations'));
+const sections = ['账号管理', '模型管理', 'Agent 管理', '对话'] as const;
 
 const labels = {
   loading: '正在检查服务状态',
@@ -50,18 +53,21 @@ function HealthStatus() {
 export default function Home() {
   const [session, setSession] = useState<Session>();
   const [editing, setEditing] = useState(false);
-  const [showModels, setShowModels] = useState(false);
+  const [section, setSection] = useState<typeof sections[number]>('账号管理');
+  const [showAccount, setShowAccount] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const user = session?.user;
   const changing = editing || user?.mustChangePassword;
   const managing = user?.role === 'ADMIN' && !changing;
+  const chatting = !managing || section === '对话';
 
   const refresh = useCallback((message = '') => {
     setSession(undefined);
     setEditing(false);
-    setShowModels(false);
+    setSection('账号管理');
+    setShowAccount(false);
     setNotice(message);
     setError('');
   }, []);
@@ -141,6 +147,11 @@ export default function Home() {
           <nav aria-label="当前账号">
             <span className="username">{user.username}</span>
             {managing && <Button disabled={busy} onClick={() => editPassword(true)}>修改密码</Button>}
+            {!managing && !changing && (
+              <Button disabled={busy} onClick={() => setShowAccount(!showAccount)}>
+                {showAccount ? '返回对话' : '我的账号'}
+              </Button>
+            )}
             <Button type="text" disabled={busy} onClick={() => submit(() => logout(session.token))}>
               退出登录
             </Button>
@@ -152,15 +163,21 @@ export default function Home() {
           {error ? <div className="retry">{feedback}<Button onClick={() => refresh()}>重试</Button></div>
             : <Spin aria-label="正在检查登录状态" />}
         </main>
-      ) : managing ? (
-        <main className="management">
-          <fieldset className="management-nav" aria-label="团队管理">
-            <button type="button" aria-pressed={!showModels} onClick={() => setShowModels(false)}>账号管理</button>
-            <button type="button" aria-pressed={showModels} onClick={() => setShowModels(true)}>模型管理</button>
-          </fieldset>
+      ) : user && !changing && !showAccount ? (
+        <main className={chatting ? 'management chat-page' : 'management'}>
+          {managing && (
+            <fieldset className="management-nav" aria-label="团队管理">
+              {sections.map(label => (
+                <button key={label} type="button" aria-pressed={section === label}
+                  onClick={() => setSection(label)}>{label}</button>
+              ))}
+            </fieldset>
+          )}
           {feedback}
-          <Suspense fallback={<Spin aria-label="正在加载管理页面" />}>
-            {showModels ? <Models token={session.token} onSessionChange={refresh} />
+          <Suspense fallback={<Spin aria-label="正在加载页面" />}>
+            {chatting ? <Conversations token={session.token} onSessionChange={refresh} />
+              : section === 'Agent 管理' ? <Agents token={session.token} onSessionChange={refresh} />
+              : section === '模型管理' ? <Models token={session.token} onSessionChange={refresh} />
               : <Users token={session.token} onSessionChange={refresh} />}
           </Suspense>
         </main>
