@@ -28,6 +28,9 @@ final class KnowledgeTestEndpoint implements AutoCloseable {
     final CountDownLatch release = new CountDownLatch(1);
     final CountDownLatch searching = new CountDownLatch(1);
     final CountDownLatch disconnected = new CountDownLatch(1);
+    final AtomicBoolean holdRebuild = new AtomicBoolean();
+    final CountDownLatch rebuilding = new CountDownLatch(1);
+    final CountDownLatch resume = new CountDownLatch(1);
     final List<List<String>> inputs = new CopyOnWriteArrayList<>();
     final List<JsonNode> chats = new CopyOnWriteArrayList<>();
     private final AtomicBoolean invalidTail = new AtomicBoolean(true);
@@ -74,6 +77,10 @@ final class KnowledgeTestEndpoint implements AutoCloseable {
                 uploading.countDown();
                 if (!release.await(15, TimeUnit.SECONDS)) return;
             }
+            if (holdRebuild.getAndSet(false)) {
+                rebuilding.countDown();
+                if (!resume.await(15, TimeUnit.SECONDS)) return;
+            }
             var data = new ArrayList<Map<String, Object>>();
             for (String text : texts) {
                 List<Integer> vector = switch (text) {
@@ -118,6 +125,7 @@ final class KnowledgeTestEndpoint implements AutoCloseable {
     @Override
     public void close() {
         release.countDown();
+        resume.countDown();
         server.stop(0);
     }
 }

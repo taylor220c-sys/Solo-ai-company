@@ -289,6 +289,14 @@ test('管理员改密、模型与知识库管理、Agent 配置、私人流式�
     await chooseModel();
     await click('确认重建', dialog);
     await waitForTask('整库重建');
+    await click('Agent 管理');
+    const agent = '//tr[th="资料助手" and not(//*[@role="dialog"])]';
+    await click('编辑', agent);
+    await find(dialog + '//option[contains(., "已重建")]');
+    await find(dialog + '//button[.="保存 Agent" and @disabled]');
+    await select('knowledgeBaseId', '部署资料');
+    await click('保存 Agent', dialog);
+    await find(agent);
     await click('对话');
     const history = '//aside[@aria-label="历史会话"]//button[.//strong[.="资料助手"]]';
     await command(await find(history) + '/click', {}, '知识库会话历史');

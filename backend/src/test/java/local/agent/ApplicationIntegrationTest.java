@@ -366,7 +366,8 @@ class ApplicationIntegrationTest {
                     "-d", "knowledge_restore", dump).getExitCode()).as("pg_restore").isZero();
             String restored = DATABASE.getJdbcUrl().replace("/app", "/knowledge_restore");
             owner.setUrl(restored);
-            try (var app = knowledgeRuntime(restored, restoredFiles, endpoint)) {
+            try (var app = knowledgeRuntime(restored, restoredFiles, endpoint,
+                    "--platform.knowledge.capacity=2", "--platform.knowledge.import-timeout=" + KnowledgeChecks.WAIT_LIMIT)) {
                 tests.checkRecovery(app, password, restoredFiles);
             }
         }
@@ -374,11 +375,14 @@ class ApplicationIntegrationTest {
         KnowledgeChecks.checkLogs(output.getAll());
     }
 
-    private static ConfigurableApplicationContext knowledgeRuntime(String url, Path files, KnowledgeTestEndpoint endpoint) {
-        return SpringApplication.run(Application.class, "--server.port=0", "--spring.datasource.url=" + url,
+    private static ConfigurableApplicationContext knowledgeRuntime(String url, Path files,
+            KnowledgeTestEndpoint endpoint, String... overrides) {
+        var args = new java.util.ArrayList<>(List.of("--server.port=0", "--spring.datasource.url=" + url,
                 "--spring.datasource.username=app_runtime", "--spring.datasource.password=" + RUNTIME_PASSWORD,
                 "--platform.files.root=" + files, "--platform.model.allowed-urls=" + endpoint.baseUrl(),
-                "--platform.model.allow-loopback=true", "--platform.conversation.heartbeat=100ms");
+                "--platform.model.allow-loopback=true", "--platform.conversation.heartbeat=100ms"));
+        args.addAll(List.of(overrides));
+        return SpringApplication.run(Application.class, args.toArray(String[]::new));
     }
 
     private static UUID register(AccountBrowser admin, UUID provider, String kind) throws Exception {

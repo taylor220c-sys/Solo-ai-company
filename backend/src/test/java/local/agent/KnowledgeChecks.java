@@ -3,6 +3,7 @@ package local.agent;
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -22,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /** V4 data, real multipart requests, two model endpoints and a restored copy of the deployment. */
 final class KnowledgeChecks {
+    static final Duration WAIT_LIMIT = Duration.ofMillis(250);
     private static final JsonMapper JSON = new JsonMapper();
     private static final String BASES = "/knowledge-bases";
     private static final String NAME = "团队🌏.md";
@@ -113,6 +115,8 @@ final class KnowledgeChecks {
         path = BASES + "/" + baseId;
         user.get(path + "/tasks").expect(403, 1004);
         user.get(path + "/documents").expect(403, 1004);
+        user.put(path + "/status", Map.of("version", 0, "enabled", false)).expect(403, 1004);
+        user.post(path + "/rebuild", Map.of("version", 0, "embeddingModelId", embedding)).expect(403, 1004);
         user.upload(path + "/documents", 0, NAME, FILE).expect(403, 1004);
         admin.upload(path + "/documents", 0, "../name.txt", FILE).expect(400, 7001);
         admin.upload(path + "/documents", 0, "name.pdf", FILE).expect(400, 7001);
@@ -182,13 +186,18 @@ final class KnowledgeChecks {
     }
 
     private JsonNode finished(JsonNode accepted, int error) throws Exception {
+        return finished(path, accepted, error);
+    }
+
+    private JsonNode finished(String library, JsonNode accepted, int error) throws Exception {
         for (int i = 0; i < 200; i++) {
-            for (var task : admin.get(path + "/tasks").ok().get("list")) {
+            for (var task : admin.get(library + "/tasks").ok().get("list")) {
                 if (!task.get("id").equals(accepted.get("id")) || task.get("finishedAt").isNull()) continue;
                 assertThat(task.propertyNames()).containsExactlyInAnyOrder("id", "baseId", "documentId", "kind",
                         "status", "documentCount", "chunkCount", "inputTokens", "errorCode", "remoteUnknown",
                         "createdAt", "startedAt", "finishedAt", "durationMs");
-                assertThat(task.get("status").stringValue()).isEqualTo(error == 0 ? "SUCCEEDED" : "FAILED");
+                String status = error == 0 ? "SUCCEEDED" : error == 7012 ? "TIMED_OUT" : "FAILED";
+                assertThat(task.get("status").stringValue()).isEqualTo(status);
                 if (error == 0) assertThat(task.get("errorCode").isNull()).isTrue();
                 else assertThat(task.get("errorCode").intValue()).isEqualTo(error);
                 assertThat(task.get("durationMs").isNull()).isFalse();
@@ -201,6 +210,8 @@ final class KnowledgeChecks {
 
     private void verifyImports() throws Exception {
         finished(upload("damaged.txt", new byte[] {(byte) 0xc3, 0x28}), 7001);
+        // Exactly 1 MiB passes upload validation. Too many chunks must fail before embedding.
+        finished(upload("limit.txt", "x".repeat(1048576).getBytes(UTF_8)), 7001);
         endpoint.expectCalls(0, 1);
         String longText = "长".repeat(16 * 800) + KnowledgeTestEndpoint.TAIL;
         var failed = finished(upload("long.txt", longText.getBytes(UTF_8)), 7011);
@@ -212,6 +223,7 @@ final class KnowledgeChecks {
         endpoint.expectCalls(2, 1);
 
         String route = path + "/documents/" + longDocument;
+        user.post(route + "/retry", Map.of("version", version())).expect(403, 1004);
         var retried = finished(admin.post(route + "/retry", Map.of("version", version())).expect(202, 200), 0);
         assertThat(retried.get("id")).isNotEqualTo(failed.get("id"));
         assertThat(retried.get("documentId").stringValue()).isEqualTo(longDocument);
@@ -451,24 +463,55 @@ final class KnowledgeChecks {
         assertThat(user.get(turns).ok().get("list").get(0).get("sources")).isEqualTo(SOURCES);
         endpoint.expectCalls(requestsBeforeRestart, 4);
         String request = ask("从备份恢复", SOURCES);
+        verifyQueueDeadline();
         String route = path + "/documents/" + document;
         admin.delete(route + "?version=0").expect(409, 7005);
         admin.delete(route + "?version=" + version()).ok();
         assertThat(admin.get(path + "/documents").ok().get("list").valueStream()
                 .noneMatch(doc -> doc.get("id").stringValue().equals(document))).isTrue();
         ask("移除后", null);
-        endpoint.expectCalls(requestsBeforeRestart + 1, 5);
+        endpoint.expectCalls(requestsBeforeRestart + 2, 5);
         assertThat(user.get(request).ok().get("sources")).isEqualTo(SOURCES);
         assertThat(Files.readAllBytes(files.resolve(file.toString()))).isEqualTo(FILE);
-        var edit = new HashMap<String, Object>(Map.of("version", 2, "name", "助手", "modelId", chat,
+        var edit = new HashMap<String, Object>(Map.of("version", 3, "name", "助手", "modelId", chat,
                 "systemPrompt", PROMPT));
         edit.put("knowledgeBaseId", null);
         edit.put("knowledgeSpaceId", null);
         var unbound = admin.put("/agents/" + agent, edit).ok();
-        assertThat(unbound.get("revision").intValue()).isEqualTo(3);
+        assertThat(unbound.get("revision").intValue()).isEqualTo(4);
         assertThat(unbound.get("knowledgeBaseId").isNull()).isTrue();
         assertThat(unbound.get("knowledgeSpaceId").isNull()).isTrue();
         user.post(turns, send("已解除")).expect(409, 3005);
+    }
+
+    private void verifyQueueDeadline() throws Exception {
+        String waiting = createLibrary("排队");
+        String excess = createLibrary("超额");
+        endpoint.holdRebuild.set(true);
+        JsonNode queued;
+        var active = rebuild();
+        try {
+            assertThat(endpoint.rebuilding.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(base().get("state").stringValue()).isEqualTo("REBUILDING");
+            queued = admin.upload(waiting + "/documents", 0, NAME, FILE).expect(202, 200);
+            admin.upload(excess + "/documents", 0, NAME, FILE).expect(429, 7009);
+            assertThat(admin.get(excess + "/tasks").ok().get("list").isEmpty()).isTrue();
+            // The rebuild has a separate budget. Keep the only worker busy for the whole import deadline.
+            Thread.sleep(WAIT_LIMIT);
+        } finally {
+            endpoint.resume.countDown();
+        }
+        finished(active, 0);
+        assertThat(finished(waiting, queued, 7012).get("startedAt").isNull()).isTrue();
+        endpoint.expectCalls(requestsBeforeRestart + 2, 5);
+        user.post(turns, send("同一模型重建")).expect(409, 7005);
+        bind(base(), 2);
+        turns = newConversation(3);
+    }
+
+    private String createLibrary(String name) throws Exception {
+        var data = admin.post(BASES, Map.of("name", name, "embeddingModelId", embedding)).expect(201, 200);
+        return BASES + "/" + data.get("id").stringValue();
     }
 
     static void checkLogs(String output) {

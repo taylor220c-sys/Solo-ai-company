@@ -158,3 +158,13 @@ test('无命中与普通回复分开呈现，忽略错误中的伪造出处，�
   assert.equal(result.sources, undefined);
   assert.equal(mock.mock.callCount(), 1);
 });
+
+test('完成事件的出处编号无效时只读取已保存的结果', async t => {
+  const source = { number: 1, documentName: '文档.md', chunkNo: 1 };
+  const saved = { ...turn, status: 'SUCCEEDED', errorCode: null, remoteUnknown: false, sources: [source] };
+  const done = frame('done', { status: 'SUCCEEDED', sources: [{ ...source, number: 2 }] });
+  const replies = [stream(first + delta + done, 7), Response.json({ code: 200, data: saved })];
+  const mock = t.mock.method(globalThis, 'fetch', async () => replies.shift());
+  assert.deepEqual(await send(), saved);
+  assert.deepEqual(mock.mock.calls.map(call => call.arguments[0]), [path, `${path}/${clientRequestId}`]);
+});
