@@ -2,6 +2,7 @@ package local.agent.conversation.service;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
@@ -189,11 +190,15 @@ public final class TurnStream implements Flow.Subscriber<AgentGateway.Chunk> {
             text = reply.isEmpty() ? null : reply.toString();
             notifyAll();
         }
-        try {
-            if (problem != null && sub != null) sub.cancel();
-        } finally {
-            save.accept(text, problem);
-        }
+        // A disconnect can interrupt the MVC task even after its write has thrown.
+        // Keep JDBC off that task and retain the writer permit until this one cleanup completes.
+        CompletableFuture.runAsync(() -> {
+            try {
+                if (problem != null && sub != null) sub.cancel();
+            } finally {
+                save.accept(text, problem);
+            }
+        }, Thread::startVirtualThread).join();
         return true;
     }
 

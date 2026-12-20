@@ -27,6 +27,8 @@ class TurnStreamTest implements TurnStream.Output {
     private final CountDownLatch committed = new CountDownLatch(1);
     private volatile int code;
     private volatile String reply;
+    private volatile Thread savingThread;
+    private volatile Thread cancellingThread;
     private int demand;
 
     private TurnStream stream(long totalMs, long writeMs, Consumer<Flow.Subscriber<? super Chunk>> step) {
@@ -40,9 +42,11 @@ class TurnStreamTest implements TurnStream.Output {
                 step.accept(reader);
             }
             public void cancel() {
+                cancellingThread = Thread.currentThread();
                 cancelled.incrementAndGet();
             }
         }), (text, failure) -> {
+            savingThread = Thread.currentThread();
             reply = text;
             code = failure == null ? 200 : failure.code();
             saved.incrementAndGet();
@@ -114,6 +118,27 @@ class TurnStreamTest implements TurnStream.Output {
         assertThat(cancelled).hasValue(1);
         assertThat(code).isEqualTo(4006);
         assertThat(reply).isEqualTo("已收到");
+        assertThat(saved).hasValue(1);
+        assertThat(releases).hasValue(1);
+    }
+
+    @Test
+    void cancellationAndBothFinalWritesSurviveAnInterruptedServletTask() throws Exception {
+        var turn = stream(3000, 2000, sub -> sub.onNext(new Chunk("前缀", false)));
+        var writer = Thread.startVirtualThread(() -> turn.writeTo(new TurnStream.Output() {
+            public void event(String name, Object data) throws IOException {
+                if (name.equals("delta")) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("disconnected");
+                }
+            }
+            public void heartbeat() {}
+        }));
+        writer.join();
+        assertThat(cancellingThread).isNotNull().isNotSameAs(writer);
+        assertThat(savingThread).isSameAs(cancellingThread);
+        assertThat(code).isEqualTo(4006);
+        assertThat(reply).isEqualTo("前缀");
         assertThat(saved).hasValue(1);
         assertThat(releases).hasValue(1);
     }

@@ -78,7 +78,7 @@ function Exchange({ question, answer, status, errorCode, remoteUnknown, stopping
         </svg>
         <div>
           {answer && <p className="assistant-text">{answer}</p>}
-          {status === 'RUNNING' && <small role="status">{stopping ? '已请求停止，正在核对记录…' : '正在生成…'}</small>}
+          {status === 'RUNNING' && <small role="status">{stopping ? '已请求停止，请刷新记录核对。' : '正在生成…'}</small>}
           {status === 'UNKNOWN' && <small>结果待核对</small>}
           {errorCode && <small className="turn-error">{errorMessage(new PlatformError(errorCode))}
             {remoteUnknown && '模型服务可能已处理或计费，请先核对记录。'}</small>}
@@ -100,7 +100,8 @@ function Thread({ conversation, token, onSessionChange, setSending }: Props & {
   const [error, setError] = useState('');
   const [pending, setPending] = useState<Pending>();
   const [readOnly, setReadOnly] = useState(false);
-  const page = useRef(new AbortController());
+  const [stoppedId, setStoppedId] = useState('');
+  const page = useRef<AbortController>();
   const sending = useRef<AbortController>();
   const feed = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -110,6 +111,7 @@ function Thread({ conversation, token, onSessionChange, setSending }: Props & {
   useEffect(() => {
     const controller = new AbortController();
     page.current = controller;
+    feed.current?.closest('.thread')?.scrollIntoView({ block: 'nearest' });
     return () => {
       controller.abort();
       sending.current?.abort();
@@ -129,7 +131,7 @@ function Thread({ conversation, token, onSessionChange, setSending }: Props & {
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (locked || sending.current || !draft.trim()) return;
+    if (locked || sending.current || !draft.trim() || !page.current) return;
     const question = draft;
     const signal = page.current.signal;
     const controller = new AbortController();
@@ -139,12 +141,17 @@ function Thread({ conversation, token, onSessionChange, setSending }: Props & {
     setError('');
     setSending(true);
     setPending({ question, answer: '' });
+    let partial = '';
     try {
       const result = await sendTurn(token, conversation.id, crypto.randomUUID(), question,
         controller.signal, signal, answer => {
+          partial = answer;
           if (!signal.aborted) setPending(current => current && { ...current, answer });
         });
       if (signal.aborted) return;
+      // The server may still be detecting the disconnect. Keep the visible prefix until a refresh.
+      if (result.status === 'RUNNING' && partial) result.assistantText = partial;
+      if (controller.signal.aborted) setStoppedId(result.turnId);
       history.setItems(previous => [result, ...previous.filter(item => item.turnId !== result.turnId)]);
       setPending(undefined);
       if (result.errorCode && needsSessionCheck(new PlatformError(result.errorCode))) {
@@ -186,7 +193,8 @@ function Thread({ conversation, token, onSessionChange, setSending }: Props & {
         {!history.items.length && !pending && !history.loading && !history.error && <Welcome active />}
         {history.items.slice().reverse().map(turn => (
           <Exchange key={turn.turnId} question={turn.userText} answer={turn.assistantText}
-            status={turn.status} errorCode={turn.errorCode} remoteUnknown={turn.remoteUnknown} />
+            status={turn.status} errorCode={turn.errorCode} remoteUnknown={turn.remoteUnknown}
+            stopping={stoppedId === turn.turnId} />
         ))}
         {pending && <Exchange question={pending.question} answer={pending.answer}
           status={pending.unknown ? 'UNKNOWN' : 'RUNNING'} stopping={pending.stopping} />}
