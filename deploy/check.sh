@@ -24,7 +24,7 @@ cleanup() {
     if [[ -n "${mock_pid:-}" ]]; then kill "$mock_pid" || true; fi
     compose down --volumes --timeout 15
     if [[ -n "${scratch:-}" ]]; then
-        rm -f -- "$scratch/model_key" "$scratch/address" "$scratch/requests"
+        rm -f -- "$scratch/model_key" "$scratch/address" "$scratch/requests" "$scratch/guide.md"
         rmdir -- "$scratch"
     fi
     exit "$status"
@@ -37,6 +37,7 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     compose up -d --wait db
     gateway=$(docker network inspect "${project}_default" --format '{{(index .IPAM.Config 0).Gateway}}')
     scratch=$(mktemp -d)
+    printf '%s' '服务窗口在一楼。<em>示例</em>' > "$scratch/guide.md"
     node deploy/check-model.mjs "$gateway" "$scratch" &
     mock_pid=$!
     for _ in {1..100}; do
@@ -66,6 +67,8 @@ sql() {
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='2' AND success")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='3' AND success")" == 1 ]]
 [[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='4' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM flyway_schema_history WHERE version='5' AND success")" == 1 ]]
+[[ "$(sql "SELECT count(*) FROM knowledge_base")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM agent_config")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM conversation_session")" == 0 ]]
 [[ "$(sql "SELECT count(*) FROM model_provider")" == 0 ]]
@@ -85,12 +88,15 @@ curl -fsS --max-time 10 "$base${BASH_REMATCH[1]}" -o /dev/null
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     compose exec -T app test -r /run/secrets/model_key
     compose exec -T db test ! -e /run/secrets/model_key
-    node deploy/check-ui.mjs "$base" "$project"
-    [[ "$(cat "$scratch/requests")" == $'test-chat\ntest-vector\nstream\nstream' ]]
-    [[ "$(sql "SELECT count(*) FROM model_call WHERE NOT streaming AND status = 'SUCCEEDED' AND attempt = 1")" == 2 ]]
-    [[ "$(sql "SELECT count(*) FROM model_call WHERE streaming AND status = 'SUCCEEDED' AND attempt = 1")" == 1 ]]
+    node deploy/check-ui.mjs "$base" "$project" "$scratch/guide.md"
+    [[ "$(cat "$scratch/requests")" == $'test-chat\ntest-vector\nstream\nstream\ndocument\nquestion\ngrounded\nmiss\ndocument' ]]
+    [[ "$(sql "SELECT count(*) FROM model_call WHERE NOT streaming AND status = 'SUCCEEDED' AND attempt = 1")" == 6 ]]
+    [[ "$(sql "SELECT count(*) FROM model_call WHERE streaming AND status = 'SUCCEEDED' AND attempt = 1")" == 2 ]]
     [[ "$(sql "SELECT count(*) FROM model_call WHERE streaming AND status = 'CANCELLED' AND attempt = 1")" == 1 ]]
     [[ "$(sql "SELECT count(*) FROM conversation_turn WHERE status = 'CANCELLED' AND assistant_text LIKE '保留部分回复%'")" == 1 ]]
     [[ "$(sql "SELECT count(*) FROM model_provider WHERE auth_type='BEARER' AND version=1 AND ciphertext IS NOT NULL")" == 1 ]]
+    [[ "$(sql "SELECT count(*) FROM knowledge_task WHERE status='SUCCEEDED' AND document_count=1 AND chunk_count=1")" == 2 ]]
+    [[ "$(sql "SELECT count(*) FROM conversation_turn WHERE error_code=7008 AND status='FAILED' AND sources='[]'")" == 1 ]]
+    [[ "$(sql "SELECT count(*) FROM conversation_turn WHERE status='SUCCEEDED' AND sources->0->>'documentName'='guide.md'")" == 1 ]]
 fi
 echo 'Compose OK: PostgreSQL, pgvector, Flyway, health, UI and non-root runtime.'

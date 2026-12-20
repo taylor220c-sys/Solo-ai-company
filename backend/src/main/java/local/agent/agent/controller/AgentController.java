@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import local.agent.agent.api.AgentException;
 import local.agent.agent.api.AgentGateway.Option;
 import local.agent.agent.service.AgentService;
+import local.agent.agent.service.AgentService.Binding;
 import local.agent.agent.service.AgentService.Detail;
 import local.agent.agent.service.AgentService.PageResult;
 import local.agent.agent.service.AgentService.Summary;
@@ -73,24 +74,26 @@ class AgentController {
     @PostMapping("/agents")
     @ResponseStatus(HttpStatus.CREATED)
     Result<Detail> create(HttpServletRequest request) throws IOException {
-        var body = read(request, 3);
-        return Result.ok(agents.create(text(body, "name"), model(body), text(body, "systemPrompt")));
+        var body = read(request, 3, true);
+        return Result.ok(agents.create(text(body, "name"), uuid(body, "modelId"), text(body, "systemPrompt"),
+                binding(body)));
     }
 
     @PutMapping("/agents/{id}")
     Result<Detail> edit(@PathVariable UUID id, HttpServletRequest request) throws IOException {
-        var body = read(request, 4);
-        return Result.ok(agents.edit(id, version(body), text(body, "name"), model(body), text(body, "systemPrompt")));
+        var body = read(request, 4, true);
+        return Result.ok(agents.edit(id, version(body), text(body, "name"), uuid(body, "modelId"),
+                text(body, "systemPrompt"), binding(body)));
     }
 
     @PutMapping("/agents/{id}/status")
     Result<Summary> status(@PathVariable UUID id, HttpServletRequest request) throws IOException {
-        var body = read(request, 2);
+        var body = read(request, 2, false);
         if (!body.path("enabled").isBoolean()) throw new AgentException(3000);
         return Result.ok(agents.setEnabled(id, version(body), body.get("enabled").booleanValue()));
     }
 
-    private JsonNode read(HttpServletRequest request, int fields) throws IOException {
+    private JsonNode read(HttpServletRequest request, int fields, boolean allowBinding) throws IOException {
         if (request.getQueryString() != null || request.getContentType() == null || !MediaType.APPLICATION_JSON_VALUE
                 .equalsIgnoreCase(request.getContentType().split(";", 2)[0].strip())) {
             throw new AgentException(3000);
@@ -100,7 +103,9 @@ class AgentController {
         if (bytes.length > maxBodyBytes) throw new AgentException(4008);
         try {
             JsonNode body = reader.readTree(bytes);
-            if (body == null || !body.isObject() || body.size() != fields) throw new AgentException(3000);
+            if (body == null || !body.isObject()) throw new AgentException(3000);
+            if (allowBinding && body.has("knowledgeBaseId") && body.has("knowledgeSpaceId")) fields += 2;
+            if (body.size() != fields) throw new AgentException(3000);
             return body;
         } catch (JacksonException invalid) {
             throw new AgentException(3000);
@@ -112,8 +117,16 @@ class AgentController {
         return body.get(field).stringValue();
     }
 
-    private static UUID model(JsonNode body) {
-        String id = text(body, "modelId");
+    private static Binding binding(JsonNode body) {
+        if (!body.has("knowledgeBaseId")) return null;
+        if (body.path("knowledgeBaseId").isNull() && body.path("knowledgeSpaceId").isNull()) {
+            return new Binding(null, null);
+        }
+        return new Binding(uuid(body, "knowledgeBaseId"), uuid(body, "knowledgeSpaceId"));
+    }
+
+    private static UUID uuid(JsonNode body, String field) {
+        String id = text(body, field);
         try {
             var parsed = UUID.fromString(id);
             if (!parsed.toString().equalsIgnoreCase(id)) throw new AgentException(3000);

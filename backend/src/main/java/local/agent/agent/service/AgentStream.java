@@ -1,26 +1,36 @@
 package local.agent.agent.service;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import local.agent.agent.api.AgentException;
 import local.agent.agent.api.AgentGateway.Chunk;
+import local.agent.agent.api.AgentGateway.Source;
 import local.agent.agent.repository.AgentRunRepository;
+import local.agent.knowledge.api.KnowledgeGateway;
 import local.agent.model.api.ModelGateway;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** One agent execution. Forward demand directly and record only the configuration and outcome. */
 final class AgentStream implements Flow.Publisher<Chunk>, Flow.Subscriber<ModelGateway.Chunk>, Flow.Subscription {
+    record Chat(Supplier<Flow.Publisher<ModelGateway.Chunk>> open, List<Source> sources) {}
+    record Retrieval(Supplier<KnowledgeGateway.Search> prepare, Function<KnowledgeGateway.Result, Chat> chat) {}
+
     private static final Logger log = LoggerFactory.getLogger(AgentStream.class);
     private final UUID id;
     private final UUID owner;
     private final AgentService.Detail config;
     private final Flow.Publisher<ModelGateway.Chunk> source;
+    private final Thread worker;
     private final AgentRunRepository runs;
     private final TransactionTemplate transaction;
     private final long deadline;
@@ -28,6 +38,9 @@ final class AgentStream implements Flow.Publisher<Chunk>, Flow.Subscriber<ModelG
     private final AtomicBoolean ended = new AtomicBoolean();
     private Flow.Subscriber<? super Chunk> reader;
     private Flow.Subscription upstream;
+    private volatile KnowledgeGateway.Search search;
+    private long pendingDemand;
+    private List<Source> sources = List.of();
     private long started;
     private volatile boolean invalid;
     private volatile ModelGateway.Usage usage;
@@ -35,11 +48,13 @@ final class AgentStream implements Flow.Publisher<Chunk>, Flow.Subscriber<ModelG
     private boolean finished;
 
     AgentStream(UUID id, UUID owner, AgentService.Detail config, Flow.Publisher<ModelGateway.Chunk> source,
-            AgentRunRepository runs, TransactionTemplate transaction, long deadline) {
+            Retrieval retrieval, AgentRunRepository runs, TransactionTemplate transaction, long deadline) {
         this.id = id;
         this.owner = owner;
         this.config = config;
         this.source = source;
+        worker = retrieval == null ? null : Thread.ofVirtual().unstarted(
+                new DelegatingSecurityContextRunnable(() -> retrieve(retrieval)));
         this.runs = runs;
         this.transaction = transaction;
         this.deadline = deadline;
@@ -59,27 +74,68 @@ final class AgentStream implements Flow.Publisher<Chunk>, Flow.Subscriber<ModelG
         started = System.nanoTime();
         try {
             transaction.executeWithoutResult(tx -> runs.start(id, config.id(), owner,
-                    config.revision(), config.modelId(), config.systemPrompt()));
+                    config.revision(), config.modelId(), config.systemPrompt(),
+                    config.knowledgeBaseId(), config.knowledgeSpaceId()));
         } catch (RuntimeException failure) {
             ended.set(true);
             reader.onSubscribe(this);
             reader.onError(new AgentException(1099));
             return;
         }
-        source.subscribe(this);
+        if (worker == null) source.subscribe(this);
+        else reader.onSubscribe(this);
+    }
+
+    // Retrieval starts on first demand. The servlet thread stays free to send heartbeats or cancel.
+    private void retrieve(Retrieval retrieval) {
+        try {
+            if (ended.get()) return;
+            search = retrieval.prepare().get();
+            if (ended.get()) return;
+            var result = search.execute();
+            if (ended.get()) return;
+            var chat = retrieval.chat().apply(result);
+            if (ended.get()) return;
+            sources = chat.sources();
+            chat.open().get().subscribe(this);
+        } catch (RuntimeException error) {
+            onError(error);
+        }
     }
 
     @Override
     public void onSubscribe(Flow.Subscription subscription) {
-        upstream = subscription;
-        reader.onSubscribe(this);
+        long demand;
+        synchronized (this) {
+            if (ended.get()) {
+                subscription.cancel();
+                return;
+            }
+            upstream = subscription;
+            demand = pendingDemand;
+        }
+        if (worker == null) reader.onSubscribe(this);
+        else subscription.request(demand);
     }
 
     @Override
     public void request(long count) {
         if (ended.get()) return;
-        if (invalid) finish(3010, true);
-        else upstream.request(count);
+        if (invalid || count <= 0) {
+            finish(3010, true);
+            return;
+        }
+        Flow.Subscription active;
+        synchronized (this) {
+            if (ended.get()) return;
+            active = upstream;
+            if (active == null) {
+                if (pendingDemand == 0) worker.start();
+                pendingDemand = count >= Long.MAX_VALUE - pendingDemand ? Long.MAX_VALUE : pendingDemand + count;
+                return;
+            }
+        }
+        active.request(count);
     }
 
     @Override
@@ -94,7 +150,7 @@ final class AgentStream implements Flow.Publisher<Chunk>, Flow.Subscriber<ModelG
         if (item.finished()) {
             usage = item.usage();
             finished = true;
-            reader.onNext(new Chunk("", true));
+            reader.onNext(new Chunk("", true, sources));
             return;
         }
         String text = item.text();
@@ -120,8 +176,15 @@ final class AgentStream implements Flow.Publisher<Chunk>, Flow.Subscriber<ModelG
     }
 
     private void finish(Integer code, boolean stop) {
-        if (!ended.compareAndSet(false, true)) return;
-        if (stop) upstream.cancel();
+        Flow.Subscription active;
+        synchronized (this) {
+            if (!ended.compareAndSet(false, true)) return;
+            active = upstream;
+        }
+        if (stop) {
+            if (active != null) active.cancel();
+            else if (search != null) search.cancel();
+        }
         String status = switch (code) {
             case null -> "SUCCEEDED";
             case 4005 -> "TIMED_OUT";

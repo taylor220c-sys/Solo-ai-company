@@ -16,6 +16,8 @@ public class AgentConfig {
     @Column(length = 64) private String name;
     private UUID modelId;
     private String systemPrompt;
+    private UUID knowledgeBaseId;
+    private UUID knowledgeSpaceId;
     private boolean enabled;
     @Version private long version;
     private long revision;
@@ -27,6 +29,8 @@ public class AgentConfig {
     public String name() { return name; }
     public UUID modelId() { return modelId; }
     public String systemPrompt() { return systemPrompt; }
+    public UUID knowledgeBaseId() { return knowledgeBaseId; }
+    public UUID knowledgeSpaceId() { return knowledgeSpaceId; }
     public boolean enabled() { return enabled; }
     public long version() { return version; }
     public long revision() { return revision; }

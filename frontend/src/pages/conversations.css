@@ -97,6 +97,15 @@
 }
 .reply small { display: block; line-height: 28px; }
 .reply small.turn-error { color: #8c550a; }
+.sources {
+  margin-top: 14px;
+  border-left: 3px solid #92c5ae;
+  padding-left: 12px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.sources small { line-height: 1.6; margin: 3px 0; font-size: 13px; }
+.sources ol { padding-left: 20px; margin: 0; color: #31534a; }
 .composer {
   margin: 12px 22px 22px;
   border: 1px solid #ccd9d5;

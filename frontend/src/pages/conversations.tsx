@@ -63,9 +63,9 @@ function Welcome({ active }: { active: boolean }) {
   );
 }
 
-function Exchange({ question, answer, status, errorCode, remoteUnknown, stopping }: {
+function Exchange({ question, answer, status, errorCode, remoteUnknown, sources, stopping }: {
   question: string; answer: string | null; status: Turn['status'] | 'UNKNOWN'; errorCode?: number | null;
-  remoteUnknown?: boolean; stopping?: boolean;
+  remoteUnknown?: boolean; sources?: Turn['sources']; stopping?: boolean;
 }) {
   return (
     <article data-status={status}>
@@ -78,6 +78,17 @@ function Exchange({ question, answer, status, errorCode, remoteUnknown, stopping
         </svg>
         <div>
           {answer && <p className="assistant-text">{answer}</p>}
+          {status === 'SUCCEEDED' && !!sources?.length && (
+            <section className="sources" aria-label="参考资料">
+              <strong>参考资料</strong>
+              <small>本轮发给模型的片段，回复未必逐一引用。</small>
+              <ol>
+                {sources.map(item => <li key={item.number}>
+                  <bdi>{item.documentName}</bdi> · 第 {item.chunkNo} 片
+                </li>)}
+              </ol>
+            </section>
+          )}
           {status === 'RUNNING' && <small role="status">{stopping ? '已请求停止，请刷新记录核对。' : '正在生成…'}</small>}
           {status === 'UNKNOWN' && <small>结果待核对</small>}
           {errorCode && <small className="turn-error">{errorMessage(new PlatformError(errorCode))}
@@ -194,7 +205,7 @@ function Thread({ conversation, token, onSessionChange, setSending }: Props & {
         {history.items.slice().reverse().map(turn => (
           <Exchange key={turn.turnId} question={turn.userText} answer={turn.assistantText}
             status={turn.status} errorCode={turn.errorCode} remoteUnknown={turn.remoteUnknown}
-            stopping={stoppedId === turn.turnId} />
+            sources={turn.sources} stopping={stoppedId === turn.turnId} />
         ))}
         {pending && <Exchange question={pending.question} answer={pending.answer}
           status={pending.unknown ? 'UNKNOWN' : 'RUNNING'} stopping={pending.stopping} />}
@@ -212,7 +223,7 @@ function Thread({ conversation, token, onSessionChange, setSending }: Props & {
             }
           }} />
         <div className="send-actions">
-          <small>本次输入和部分历史将发送至该 Agent 的模型服务。</small>
+          <small>聊天服务会收到问题和部分历史。使用知识库时，向量服务会收到本轮问题，聊天服务还会收到匹配片段。</small>
           {busy ? (
             <Button danger disabled={pending.stopping} onClick={() => {
               setPending({ ...pending, stopping: true });

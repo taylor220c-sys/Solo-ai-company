@@ -4,13 +4,18 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import local.agent.agent.api.AgentException;
 import local.agent.agent.api.AgentGateway.Chunk;
 import local.agent.agent.api.AgentGateway.Pair;
+import local.agent.agent.api.AgentGateway.Source;
 import local.agent.agent.repository.AgentRunRepository;
+import local.agent.knowledge.api.KnowledgeGateway;
 import local.agent.model.api.ModelException;
 import local.agent.model.api.ModelGateway;
 import local.agent.model.api.ModelGateway.ChatLimits;
@@ -19,6 +24,9 @@ import local.agent.platform.api.UserIdentity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -28,8 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class AgentStreamTest implements Flow.Subscriber<Chunk>, Flow.Subscription, AgentRunRepository {
     private final UUID turn = UUID.randomUUID();
     private final UUID owner = UUID.randomUUID();
-    private final AgentService.Detail config = new AgentService.Detail(UUID.randomUUID(), "a", UUID.randomUUID(),
-            true, 2, 1, Instant.now(), "system");
+    private AgentService.Detail config = new AgentService.Detail(UUID.randomUUID(), "a", UUID.randomUUID(),
+            true, 2, 1, Instant.now(), "system", null, null);
     private final List<Chunk> received = new ArrayList<>();
     private final List<String> states = new ArrayList<>();
     private Flow.Subscriber<? super ModelGateway.Chunk> upstream;
@@ -44,14 +52,15 @@ class AgentStreamTest implements Flow.Subscriber<Chunk>, Flow.Subscription, Agen
     private int finishAttempts;
     private int transientFailures;
 
+    private final TransactionTemplate tx = new TransactionTemplate() {
+        @Override public <T> T execute(TransactionCallback<T> work) { return work.doInTransaction(null); }
+    };
+
     private void begin() {
-        var tx = new TransactionTemplate() {
-            @Override public <T> T execute(TransactionCallback<T> work) { return work.doInTransaction(null); }
-        };
         var stream = new AgentStream(turn, owner, config, subscriber -> {
             upstream = subscriber;
             subscriber.onSubscribe(this);
-        }, this, tx, System.nanoTime() + TimeUnit.SECONDS.toNanos(10));
+        }, null, this, tx, System.nanoTime() + TimeUnit.SECONDS.toNanos(10));
         assertThat(states).isEmpty();
         stream.subscribe(this);
         assertThat(states).containsExactly("RUNNING");
@@ -61,24 +70,124 @@ class AgentStreamTest implements Flow.Subscriber<Chunk>, Flow.Subscription, Agen
     }
 
     @Test
+    void transfersTheOriginalIdentityDemandAndSourcesAcrossRetrievalAndChat() throws Exception {
+        var ready = new CountDownLatch(1);
+        var actor = new AtomicReference<String>();
+        var sources = List.of(new Source(1, "文档.md", 7));
+        var retrieval = new AgentStream.Retrieval(() -> new KnowledgeGateway.Search() {
+            public KnowledgeGateway.Result execute() {
+                actor.set(SecurityContextHolder.getContext().getAuthentication().getName());
+                return new KnowledgeGateway.Result(1, List.of());
+            }
+            public void cancel() { throw new AssertionError(); }
+        }, result -> new AgentStream.Chat(() -> reader -> {
+            upstream = reader;
+            reader.onSubscribe(this);
+            ready.countDown();
+        }, sources));
+        config = new AgentService.Detail(config.id(), config.name(), config.modelId(), true, 3, 2,
+                config.createdAt(), config.systemPrompt(), UUID.randomUUID(), UUID.randomUUID());
+        AgentStream stream;
+        try {
+            SecurityContextHolder.getContext().setAuthentication(
+                    UsernamePasswordAuthenticationToken.authenticated("alice", null, List.of()));
+            stream = new AgentStream(turn, owner, config, null, retrieval, this, tx,
+                    System.nanoTime() + TimeUnit.SECONDS.toNanos(10));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        stream.subscribe(this);
+        subscription.request(2);
+        assertThat(ready.await(3, TimeUnit.SECONDS)).isTrue();
+        assertThat(actor.get()).isEqualTo("alice");
+        assertThat(requested).isEqualTo(2);
+        upstream.onNext(new ModelGateway.Chunk("答", false, null));
+        upstream.onNext(new ModelGateway.Chunk("", true, new ModelGateway.Usage(5L, 1L)));
+        upstream.onComplete();
+        assertThat(states).containsExactly("RUNNING", "SUCCEEDED");
+        assertThat(received).containsExactly(new Chunk("答", false), new Chunk("", true, sources));
+        assertThat(completions).isOne();
+    }
+
+    @Test
+    void cancellationBeforeFirstDemandNeverStartsRetrieval() {
+        var retrieval = new AgentStream.Retrieval(() -> { throw new AssertionError(); },
+                result -> { throw new AssertionError(); });
+        new AgentStream(turn, owner, config, null, retrieval, this, tx,
+                System.nanoTime() + TimeUnit.SECONDS.toNanos(10)).subscribe(this);
+        subscription.cancel();
+        subscription.request(1);
+        assertThat(states).containsExactly("RUNNING", "CANCELLED");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void cancellationDuringSearchOrFinalVerificationSuppressesLateChat(boolean duringSearch) throws Exception {
+        var worker = new AtomicReference<Thread>();
+        var started = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var chats = new AtomicInteger();
+        Runnable block = () -> {
+            worker.set(Thread.currentThread());
+            started.countDown();
+            try {
+                if (!resume.await(4, TimeUnit.SECONDS)) throw new IllegalStateException("blocked");
+            } catch (InterruptedException interruption) {
+                throw new IllegalStateException(interruption);
+            }
+        };
+        var retrieval = new AgentStream.Retrieval(() -> new KnowledgeGateway.Search() {
+            public KnowledgeGateway.Result execute() {
+                if (duringSearch) block.run();
+                return new KnowledgeGateway.Result(4, List.of());
+            }
+            public void cancel() {
+                cancellations++;
+                resume.countDown();
+            }
+        }, result -> {
+            if (!duringSearch) block.run();
+            return new AgentStream.Chat(() -> {
+                chats.incrementAndGet();
+                return reader -> reader.onSubscribe(this);
+            }, List.of());
+        });
+        new AgentStream(turn, owner, config, null, retrieval, this, tx,
+                System.nanoTime() + TimeUnit.SECONDS.toNanos(10)).subscribe(this);
+        assertThat(worker.get()).isNull();
+        subscription.request(1);
+        assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+        assertThat(worker.get().isVirtual()).isTrue();
+        subscription.cancel();
+        subscription.cancel();
+        worker.get().join(2000);
+        assertThat(worker.get().isAlive()).isFalse();
+        assertThat(cancellations).isOne();
+        assertThat(chats).hasValue(0);
+        assertThat(states).containsExactly("RUNNING", "CANCELLED");
+        assertThat(received).isEmpty();
+        assertThat(failure).isNull();
+    }
+
+    @Test
     void validatesActorAndTextBeforeUsingTheModelOrWritingConfiguration() {
         var admin = new AgentService(() -> new UserIdentity(owner, "admin", "ADMIN", false),
-                null, null, null, null, 4);
+                null, null, null, null, null, null, 4);
         for (String name : List.of(" ", "a\nb", "\tbad", "😀".repeat(65), "\ud800")) {
             assertThat(assertThrows(AgentException.class,
-                    () -> admin.create(name, config.modelId(), "正文")).code()).isEqualTo(3000);
+                    () -> admin.create(name, config.modelId(), "正文", null)).code()).isEqualTo(3000);
         }
         for (String prompt : List.of("  ", "\0", "\udc00", "😀😀x")) {
             assertThat(assertThrows(AgentException.class,
-                    () -> admin.create("a", config.modelId(), prompt)).code()).isEqualTo(3000);
+                    () -> admin.create("a", config.modelId(), prompt, null)).code()).isEqualTo(3000);
         }
         var user = new AgentService(() -> new UserIdentity(owner, "alice", "USER", false),
-                null, null, null, null, 4);
+                null, null, null, null, null, null, 4);
         assertThat(assertThrows(AgentException.class, () -> user.detail(config.id())).code()).isEqualTo(1004);
         assertThat(assertThrows(AgentException.class, () -> user.options(Integer.MAX_VALUE, 100)).code())
                 .isEqualTo(1000);
         var temporary = new AgentService(() -> new UserIdentity(owner, "alice", "USER", true),
-                null, null, null, null, 4);
+                null, null, null, null, null, null, 4);
         assertThat(assertThrows(AgentException.class, () -> temporary.options(1, 20)).code()).isEqualTo(1005);
     }
 
@@ -201,7 +310,10 @@ class AgentStreamTest implements Flow.Subscriber<Chunk>, Flow.Subscription, Agen
     @Override public void request(long count) { requested += (int) count; }
     @Override public void cancel() { cancellations++; }
 
-    @Override public void start(UUID id, UUID agentId, UUID ownerId, long revision, UUID modelId, String prompt) {
+    @Override public void start(UUID id, UUID agentId, UUID ownerId, long revision, UUID modelId, String prompt,
+            UUID baseId, UUID spaceId) {
+        assertThat(baseId).isEqualTo(config.knowledgeBaseId());
+        assertThat(spaceId).isEqualTo(config.knowledgeSpaceId());
         assertThat(id).isEqualTo(turn);
         assertThat(ownerId).isEqualTo(owner);
         assertThat(agentId).isEqualTo(config.id());

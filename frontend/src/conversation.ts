@@ -2,10 +2,11 @@ import { PlatformError, request, write } from './platform.ts';
 import type { AgentOption } from './agent.ts';
 
 export type Conversation = { id: string; agentId: string; agentName: string; revision: number; createdAt: string };
+type Source = { number: number; documentName: string; chunkNo: number };
 export type Turn = {
   turnId: string; turnNo: number; clientRequestId: string; userText: string; assistantText: string | null;
   status: 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'TIMED_OUT' | 'CANCELLED' | 'INTERRUPTED';
-  errorCode: number | null; remoteUnknown: boolean;
+  errorCode: number | null; remoteUnknown: boolean; sources?: Source[];
 };
 export type HistoryPage<T> = { list: T[]; nextCursor: string | null; hasMore: boolean };
 
@@ -29,8 +30,18 @@ export function listConversations(cursor: string | null, signal: AbortSignal) {
   return history<Conversation>('/conversations', cursor, signal);
 }
 
-export function listTurns(id: string, cursor: string | null, signal: AbortSignal) {
-  return history<Turn>(turns(id), cursor, signal);
+function validSources(turn: Turn) {
+  const { sources } = turn;
+  if (sources === undefined) return true;
+  return Array.isArray(sources) && (!sources.length || turn.status === 'SUCCEEDED')
+    && sources.every((item, index) => item?.number === index + 1 && Number.isSafeInteger(item.chunkNo)
+      && item.chunkNo > 0 && typeof item.documentName === 'string' && !!item.documentName);
+}
+
+export async function listTurns(id: string, cursor: string | null, signal: AbortSignal) {
+  const page = await history<Turn>(turns(id), cursor, signal);
+  if (!page.list.every(validSources)) throw new PlatformError(1099);
+  return page;
 }
 
 async function readStream(body: ReadableStream<Uint8Array>, clientRequestId: string,
@@ -66,6 +77,10 @@ async function readStream(body: ReadableStream<Uint8Array>, clientRequestId: str
           onText(turn.assistantText);
         } else if (event === 'done' && data.status === 'SUCCEEDED' && turn.assistantText?.trim()) {
           turn.status = 'SUCCEEDED';
+          if (data.sources !== undefined) {
+            turn.sources = data.sources;
+            if (!validSources(turn)) throw invalid;
+          }
         } else if (event === 'error' && ['FAILED', 'TIMED_OUT', 'CANCELLED', 'INTERRUPTED'].includes(data.status)
           && Number.isSafeInteger(data.code) && typeof data.remoteUnknown === 'boolean') {
           turn.status = data.status;
@@ -115,5 +130,6 @@ export async function sendTurn(token: string, id: string, clientRequestId: strin
   pageSignal.throwIfAborted();
   const turn = await request<Turn>(`${path}/${encodeURIComponent(clientRequestId)}`, { signal: pageSignal });
   if (turn?.clientRequestId !== clientRequestId || turn.userText !== text) throw new PlatformError(4002);
+  if (!validSources(turn)) throw new PlatformError(1099);
   return turn;
 }

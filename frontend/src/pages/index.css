@@ -95,6 +95,7 @@ nav {
 .art svg { width: 88%; }
 .auth-body { padding: clamp(28px, 5vw, 58px); min-width: 0; }
 .intro, .heading p { margin-top: 8px; font-size: 14px; }
+.intro { overflow-wrap: anywhere; }
 .help { margin-top: 20px; text-align: center; font-size: 13px; }
 .field, form .ant-alert, .auth-body > .ant-alert { margin-top: 20px; }
 .field label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }

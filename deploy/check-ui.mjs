@@ -41,7 +41,7 @@ async function updatePassword(action, username, password) {
 
 test('部署者在终端初始化管理员', () => updatePassword('init-admin', 'stageadmin', initial));
 
-test('管理员改密、模型管理、Agent 配置、私人流式对话、账号管理与部署者重置密码后登录', async (t) => {
+test('管理员改密、模型与知识库管理、Agent 配置、私人流式对话、账号管理与部署者重置密码后登录', async (t) => {
   const { HOME, PATH, CHROMEWEBDRIVER } = process.env;
   const executable = CHROMEWEBDRIVER ? `${CHROMEWEBDRIVER}/chromedriver` : 'chromedriver';
   const driver = spawn(executable, ['--port=0'], {
@@ -219,6 +219,85 @@ test('管理员改密、模型管理、Agent 配置、私人流式对话、账�
     await find('//h1[.="账号管理"]');
   }
 
+  async function checkKnowledge() {
+    const details = '//section[@aria-label="知识库详情" and not(//*[@role="dialog"])]';
+    const connection = process.env.MODEL_ALLOWED_URLS.split(',')[0];
+    async function chooseModel() {
+      await find(dialog);
+      await select('providerId', '内网模拟');
+      await select('embeddingModelId', 'test-vector');
+    }
+    async function waitForTask(label) {
+      const task = `${details}//li[@data-status and contains(., "${label}")]`;
+      for (let attempt = 0; attempt < 40; attempt++) {
+        await find(`${details}//button[.="刷新任务" and not(@disabled)]`);
+        const state = await command(await find(task) + '/attribute/data-status', undefined, '任务状态');
+        if (state === 'SUCCEEDED') {
+          // A publish may have committed between the separate library and task reads.
+          await click('刷新任务', details);
+          await find(task + '[@data-status="SUCCEEDED"]');
+          return;
+        }
+        assert.ok(['UPLOADING', 'QUEUED', 'RUNNING'].includes(state), `${label} failed: ${state}`);
+        await wait(250);
+        await click('刷新任务', details);
+      }
+      assert.fail(`${label} did not finish`);
+    }
+    await click('知识库');
+    await click('创建知识库');
+    await chooseModel();
+    await fill('name', '部署资料');
+    await click('保存知识库', dialog);
+    await find(details + '//h2[.="部署资料"]');
+    await click('上传文档', details);
+    await find(`${dialog}//div[contains(., "${connection}") and contains(., "test-vector")]`);
+    await fill('file', process.argv[4]);
+    await click('提交导入', dialog);
+    await waitForTask('导入');
+    await find(details + '//tr[th="guide.md" and td="已发布"]');
+    await click('停用知识库', details);
+    await click('确认停用', dialog);
+    await find(details + '//button[.="上传文档" and @disabled]');
+    await click('恢复知识库', details);
+    await click('确认恢复', dialog);
+    await find(details + '//button[.="上传文档" and not(@disabled)]');
+
+    await click('Agent 管理');
+    await click('创建 Agent');
+    await find(dialog);
+    await fill('name', '资料助手');
+    await select('providerId', '内网模拟');
+    await select('modelId', 'test-chat');
+    await select('knowledgeBaseId', '部署资料');
+    await fill('systemPrompt', '根据团队资料回答');
+    await click('保存 Agent', dialog);
+    await find('//tr[th="资料助手" and not(//*[@role="dialog"])]');
+    await click('对话');
+    await select('agentId', '资料助手');
+    await click('新建会话');
+    await find('//form//small[contains(., "向量服务") and contains(., "聊天服务")]');
+    await fill('text', '服务窗口在哪？');
+    await click('发送');
+    const source = '//article[@data-status="SUCCEEDED"]//section[@aria-label="参考资料"]//li[normalize-space(.)="guide.md · 第 1 片"]';
+    await find(source);
+    await fill('text', '没有相关资料');
+    await click('发送');
+    await find('//article[@data-status="FAILED"]//small[contains(., "未找到可用资料")]');
+    await click('知识库');
+    await click('重建知识库', details);
+    await chooseModel();
+    await click('确认重建', dialog);
+    await waitForTask('整库重建');
+    await click('对话');
+    const history = '//aside[@aria-label="历史会话"]//button[.//strong[.="资料助手"]]';
+    await command(await find(history) + '/click', {}, '知识库会话历史');
+    await find(source);
+    await find('//article[@data-status="FAILED"]//small[contains(., "未找到可用资料")]');
+    await click('账号管理');
+    await find('//h1[.="账号管理"]');
+  }
+
   try {
     const permanent = randomUUID();
     const temporary = randomUUID();
@@ -233,6 +312,7 @@ test('管理员改密、模型管理、Agent 配置、私人流式对话、账�
     await find('//h1[.="账号管理"]');
     await checkModels();
     await checkAgentAndChat();
+    await checkKnowledge();
     await click('创建账号');
     await find(dialog);
     await fill('username', 'stageuser');

@@ -22,18 +22,19 @@ public interface AgentConfigRepository extends Repository<AgentConfig, UUID> {
 
     @Modifying
     @Query(value = """
-            insert into agent_config (id, name, model_id, system_prompt)
-            values (:id, :name, :modelId, :prompt) on conflict (name) do nothing
+            insert into agent_config (id, name, model_id, system_prompt, knowledge_base_id, knowledge_space_id)
+            values (:id, :name, :modelId, :prompt, :baseId, :spaceId) on conflict (name) do nothing
             """, nativeQuery = true)
-    int create(UUID id, String name, UUID modelId, String prompt);
+    int create(UUID id, String name, UUID modelId, String prompt, UUID baseId, UUID spaceId);
 
     @Modifying(clearAutomatically = true)
     @Query("""
             update AgentConfig a set a.name = :name, a.modelId = :modelId, a.systemPrompt = :prompt,
+                a.knowledgeBaseId = :baseId, a.knowledgeSpaceId = :spaceId,
                 a.version = a.version + 1, a.revision = :revision
             where a.id = :id and a.version = :version
             """)
-    int edit(UUID id, long version, String name, UUID modelId, String prompt, long revision);
+    int edit(UUID id, long version, String name, UUID modelId, String prompt, UUID baseId, UUID spaceId, long revision);
 
     @Modifying(clearAutomatically = true)
     @Query("""

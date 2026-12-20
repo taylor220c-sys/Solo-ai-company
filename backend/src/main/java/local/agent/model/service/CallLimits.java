@@ -17,11 +17,13 @@ final class CallLimits {
         this.settings = settings;
     }
 
+    synchronized boolean available(UUID provider, UUID user) {
+        return active < settings.global() && providers.getOrDefault(provider, 0) < settings.perProvider()
+                && users.getOrDefault(user, 0) < settings.perUser();
+    }
+
     synchronized void acquire(UUID provider, UUID user) {
-        if (active >= settings.global() || providers.getOrDefault(provider, 0) >= settings.perProvider()
-                || users.getOrDefault(user, 0) >= settings.perUser()) {
-            throw new ModelException(2005);
-        }
+        if (!available(provider, user)) throw new ModelException(2005);
         active++;
         providers.merge(provider, 1, Integer::sum);
         users.merge(user, 1, Integer::sum);

@@ -8,29 +8,26 @@ import java.util.function.Consumer;
 
 import local.agent.model.api.ModelException;
 import local.agent.model.api.ModelGateway.Chunk;
-import local.agent.model.integration.OpenAiTransport;
 import org.springframework.security.concurrent.DelegatingSecurityContextRunnable;
 
 /** Single subscription. Deliver directly to the reader without a queue of pending chunks. */
-final class ModelStream implements Flow.Publisher<Chunk>, Flow.Subscription {
+final class ModelStream extends CallControl implements Flow.Publisher<Chunk>, Flow.Subscription {
     private final long deadline;
     private final Semaphore slots;
     private final Thread worker;
     private Flow.Subscriber<? super Chunk> reader;
     private long demand;
     private boolean started;
-    private volatile boolean cancelled;
-    private volatile OpenAiTransport transport;
 
     ModelStream(long deadline, Semaphore slots, Consumer<ModelStream> invocation) {
         this.deadline = deadline;
         this.slots = slots;
         worker = Thread.ofVirtual().unstarted(new DelegatingSecurityContextRunnable(() -> {
             try {
-                if (!cancelled) invocation.accept(this);
-                if (!cancelled) reader.onComplete();
+                if (!cancelled()) invocation.accept(this);
+                if (!cancelled()) reader.onComplete();
             } catch (RuntimeException error) {
-                if (!cancelled) reader.onError(error);
+                if (!cancelled()) reader.onError(error);
             } finally {
                 slots.release();
             }
@@ -53,7 +50,7 @@ final class ModelStream implements Flow.Publisher<Chunk>, Flow.Subscription {
 
     @Override
     public synchronized void request(long n) {
-        if (cancelled) return;
+        if (cancelled()) return;
         if (n <= 0) {
             cancel();
             reader.onError(new IllegalArgumentException("Positive demand required"));
@@ -66,7 +63,7 @@ final class ModelStream implements Flow.Publisher<Chunk>, Flow.Subscription {
             if (slots.tryAcquire()) {
                 worker.start();
             } else {
-                cancelled = true;
+                super.cancel();
                 reader.onError(new ModelException(2005));
             }
         }
@@ -74,28 +71,14 @@ final class ModelStream implements Flow.Publisher<Chunk>, Flow.Subscription {
 
     @Override
     public void cancel() {
-        cancelled = true;
+        super.cancel();
         synchronized (this) { notifyAll(); }
-        var active = transport;
-        if (active != null) active.cancel();
         worker.interrupt();
-    }
-
-    void attach(OpenAiTransport client) {
-        transport = client;
-        if (cancelled) {
-            client.cancel();
-            throw new CancellationException();
-        }
-    }
-
-    boolean cancelled() {
-        return cancelled;
     }
 
     void send(Chunk item) {
         synchronized (this) {
-            while (!cancelled && demand == 0) {
+            while (!cancelled() && demand == 0) {
                 long left = deadline - System.nanoTime();
                 if (left <= 0) throw new ModelException(2012);
                 try {
@@ -105,7 +88,7 @@ final class ModelStream implements Flow.Publisher<Chunk>, Flow.Subscription {
                     throw new CancellationException();
                 }
             }
-            if (cancelled) throw new CancellationException();
+            if (cancelled()) throw new CancellationException();
             if (demand != Long.MAX_VALUE) demand--;
         }
         reader.onNext(item);

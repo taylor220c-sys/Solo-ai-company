@@ -22,6 +22,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplicat
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 @Service
 @ConditionalOnWebApplication
@@ -33,17 +34,20 @@ public class ConversationService {
     private final CurrentUser current;
     private final ConversationSettings settings;
     private final TransactionTemplate transaction;
+    private final JsonMapper json;
     private final Map<UUID, Integer> users = new HashMap<>();
     private int active;
 
     ConversationService(ConversationRepository sessions, TurnRepository turns, AgentGateway agents,
-            CurrentUser current, ConversationSettings settings, TransactionTemplate transaction, MeterRegistry metrics) {
+            CurrentUser current, ConversationSettings settings, TransactionTemplate transaction, MeterRegistry metrics,
+            JsonMapper json) {
         this.sessions = sessions;
         this.turns = turns;
         this.agents = agents;
         this.current = current;
         this.settings = settings;
         this.transaction = transaction;
+        this.json = json;
         metrics.gauge("conversation.writers.active", this, ConversationService::active);
     }
 
@@ -58,12 +62,15 @@ public class ConversationService {
         }
     }
 
+    public record Source(int number, String documentName, int chunkNo) {}
     public record Turn(UUID turnId, long turnNo, UUID clientRequestId, String userText, String assistantText,
-            String status, Integer errorCode, boolean remoteUnknown, Instant createdAt, Instant finishedAt) {
-        static Turn of(ConversationTurn t) {
-            return new Turn(t.id(), t.turnNo(), t.clientRequestId(), t.userText(), t.assistantText(),
-                    t.status(), t.errorCode(), t.remoteUnknown(), t.createdAt(), t.finishedAt());
-        }
+            String status, Integer errorCode, boolean remoteUnknown, Instant createdAt, Instant finishedAt,
+            List<Source> sources) {}
+
+    private Turn detail(ConversationTurn t) {
+        return new Turn(t.id(), t.turnNo(), t.clientRequestId(), t.userText(), t.assistantText(),
+                t.status(), t.errorCode(), t.remoteUnknown(), t.createdAt(), t.finishedAt(),
+                List.of(json.readValue(t.sources(), Source[].class)));
     }
 
     public record Page<T>(List<T> list, UUID nextCursor, boolean hasMore) {}
@@ -104,14 +111,14 @@ public class ConversationService {
                 : turns.cursor(id, cursor).orElseThrow(ConversationException::invalid);
         var rows = turns.findByConversationIdAndTurnNoLessThanOrderByTurnNoDesc(id, before, page(limit));
         boolean more = rows.size() > limit;
-        return new Page<>(rows.stream().limit(limit).map(Turn::of).toList(),
+        return new Page<>(rows.stream().limit(limit).map(this::detail).toList(),
                 more ? rows.get(limit - 1).id() : null, more);
     }
 
     public Turn turn(UUID id, UUID requestId) {
         owned(id, user());
         return turns.findByConversationIdAndClientRequestId(id, requestId)
-                .map(Turn::of).orElseThrow(() -> new ConversationException(4001));
+                .map(this::detail).orElseThrow(() -> new ConversationException(4001));
     }
 
     public TurnStream send(UUID id, UUID requestId, String text) {
@@ -155,7 +162,7 @@ public class ConversationService {
         } catch (RuntimeException error) {
             var problem = ConversationException.from(error);
             try {
-                if (registered) finish(id, turnId, started, null, problem);
+                if (registered) finish(id, turnId, started, new TurnStream.Reply(null, List.of()), problem);
             } finally {
                 release(user);
             }
@@ -163,16 +170,17 @@ public class ConversationService {
         }
     }
 
-    private void finish(UUID session, UUID id, long start, String reply, ConversationException failure) {
+    private void finish(UUID session, UUID id, long start, TurnStream.Reply reply, ConversationException failure) {
         long millis = Duration.ofNanos(System.nanoTime() - start).toMillis();
+        String sources = json.writeValueAsString(reply.sources());
         boolean interrupted = Thread.interrupted();
         try {
             for (int attempt = 1; ; attempt++) {
                 try {
-                    int count = transaction.execute(tx -> turns.finish(session, id, reply,
+                    int count = transaction.execute(tx -> turns.finish(session, id, reply.text(),
                             failure == null ? "SUCCEEDED" : failure.outcome(),
                             failure == null ? null : failure.code(), failure != null && failure.remoteUnknown(),
-                            Instant.now(), millis));
+                            Instant.now(), millis, sources));
                     if (count == 1) return;
                     throw new IllegalStateException("Could not confirm turn status");
                 } catch (RuntimeException error) {

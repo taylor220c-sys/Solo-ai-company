@@ -11,9 +11,10 @@ import './index.css';
 
 const Users = lazy(() => import('./users'));
 const Models = lazy(() => import('./models'));
+const Knowledge = lazy(() => import('./knowledge'));
 const Agents = lazy(() => import('./agents'));
 const Conversations = lazy(() => import('./conversations'));
-const sections = ['账号管理', '模型管理', 'Agent 管理', '对话'] as const;
+const sections = ['账号管理', '模型管理', '知识库', 'Agent 管理', '对话'] as const;
 
 const labels = {
   loading: '正在检查服务状态',
@@ -178,6 +179,7 @@ export default function Home() {
             {chatting ? <Conversations token={session.token} onSessionChange={refresh} />
               : section === 'Agent 管理' ? <Agents token={session.token} onSessionChange={refresh} />
               : section === '模型管理' ? <Models token={session.token} onSessionChange={refresh} />
+              : section === '知识库' ? <Knowledge token={session.token} onSessionChange={refresh} />
               : <Users token={session.token} onSessionChange={refresh} />}
           </Suspense>
         </main>

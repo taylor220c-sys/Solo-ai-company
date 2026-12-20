@@ -1,11 +1,13 @@
 // Minimal OpenAI-compatible responses for the disposable Compose browser checks.
 import assert from 'node:assert/strict';
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
 const [, , host, directory] = process.argv;
 assert.equal(process.env.GITHUB_ACTIONS, 'true');
 assert.match(host, /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)[\d.]+$/);
+const document = readFileSync(directory + '/guide.md', 'utf8');
+const question = '服务窗口在哪？';
 const server = createServer(async (req, res) => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -17,7 +19,23 @@ const server = createServer(async (req, res) => {
     return;
   }
   const streaming = chat && body.stream === true;
-  appendFileSync(directory + '/requests', streaming ? 'stream\n' : body.model + '\n');
+  let kind = streaming ? 'stream' : body.model;
+  if (vector) {
+    const inputs = Array.isArray(body.input) ? body.input : [body.input];
+    if (inputs.length !== 1) return res.writeHead(400).end();
+    if (inputs[0] === document) kind = 'document';
+    else if (inputs[0] === question) kind = 'question';
+    else if (inputs[0] === '没有相关资料') kind = 'miss';
+    else if (inputs[0] !== 'OK') return res.writeHead(400).end();
+  }
+  if (streaming && body.messages.at(-1).content.startsWith('{')) {
+    const { role, content } = body.messages.at(-1);
+    const payload = JSON.parse(content);
+    if (role !== 'user' || payload.question !== question || payload.references?.length !== 1
+      || payload.references[0].number !== 1 || payload.references[0].text !== document) return res.writeHead(400).end();
+    kind = 'grounded';
+  }
+  appendFileSync(directory + '/requests', kind + '\n');
   if (streaming) {
     const event = (delta, finish_reason) => res.write('data: ' + JSON.stringify({
       id: 'check', object: 'chat.completion.chunk', created: 1, model: body.model,
@@ -48,7 +66,7 @@ const server = createServer(async (req, res) => {
     usage: { prompt_tokens: 2, completion_tokens: 1, total_tokens: 3 },
   } : {
     object: 'list', model: body.model,
-    data: [{ object: 'embedding', index: 0, embedding: [0.1, 0.2, 0.3] }],
+    data: [{ object: 'embedding', index: 0, embedding: kind === 'miss' ? [-0.1, -0.2, -0.3] : [0.1, 0.2, 0.3] }],
     usage: { prompt_tokens: 1, total_tokens: 1 },
   }));
 });

@@ -93,6 +93,11 @@ class ApplicationIntegrationTest {
                 assertThat(migrated.next()).isTrue();
                 assertThat(migrated.getInt(1)).isEqualTo(1);
             }
+            try (var migrated = statement.executeQuery(
+                    "SELECT count(*) FROM flyway_schema_history WHERE version = '5' AND success")) {
+                assertThat(migrated.next()).isTrue();
+                assertThat(migrated.getInt(1)).isEqualTo(1);
+            }
         }
     }
 
@@ -133,6 +138,11 @@ class ApplicationIntegrationTest {
                     "DELETE FROM model_call WHERE attempt = 1",
                     "DELETE FROM agent_config WHERE name = 'test'",
                     "UPDATE agent_run SET system_prompt = 'x' WHERE status = 'RUNNING'",
+                    "UPDATE agent_run SET knowledge_space_id = NULL WHERE status = 'RUNNING'",
+                    "UPDATE knowledge_document SET file_id = gen_random_uuid() WHERE state = 'READY'",
+                    "UPDATE knowledge_task SET owner_id = gen_random_uuid() WHERE status = 'RUNNING'",
+                    "UPDATE knowledge_chunk SET content = 'x' WHERE ordinal = 1",
+                    "DELETE FROM knowledge_document WHERE state = 'DELETED'",
                     "UPDATE conversation_session SET owner_id = gen_random_uuid() WHERE last_turn_no = 0",
                     "UPDATE conversation_turn SET user_text = 'x' WHERE turn_no = 1",
                     "DELETE FROM conversation_turn WHERE turn_no = 1")) {
@@ -321,6 +331,54 @@ class ApplicationIntegrationTest {
         assertThat(output.getAll().contains(ConversationChecks.PROMPT)
                 || output.getAll().contains(ConversationChecks.QUESTION.split("\n")[0]))
                 .as("no private prompts in logs").isFalse();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void upgradeFromV4ThenImportSearchAndRestore(CapturedOutput output, @TempDir Path temp) throws Exception {
+        var credentials = new AccountBrowser.Secrets();
+        var password = credentials.password();
+        var url = DATABASE.getJdbcUrl().replace("/app", "/knowledge_upgrade");
+        var owner = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+        var db = new JdbcTemplate(owner);
+        db.execute("CREATE DATABASE knowledge_upgrade");
+        owner.setUrl(url);
+        Flyway.configure().dataSource(owner).target("4").load().migrate();
+        try (var endpoint = new KnowledgeTestEndpoint(); var client = HttpClient.newHttpClient()) {
+            var tests = new KnowledgeChecks(db, endpoint, credentials, client);
+            tests.seedV4(password);
+            migrateTwice(url);
+            var files = temp.resolve("files");
+            try (var app = knowledgeRuntime(url, files, endpoint)) {
+                tests.check(app, password);
+            }
+
+            // Stop writers, then restore both the database and the matching files into separate locations.
+            String dump = "/tmp/knowledge.dump";
+            assertThat(DATABASE.execInContainer("pg_dump", "-U", DATABASE.getUsername(), "-Fc", "-f", dump,
+                    "knowledge_upgrade").getExitCode()).as("pg_dump").isZero();
+            var restoredFiles = Files.createDirectory(temp.resolve("restored"));
+            try (var originals = Files.list(files)) {
+                for (var file : originals.toList()) Files.copy(file, restoredFiles.resolve(file.getFileName()));
+            }
+            db.execute("CREATE DATABASE knowledge_restore");
+            assertThat(DATABASE.execInContainer("pg_restore", "-U", DATABASE.getUsername(), "--exit-on-error",
+                    "-d", "knowledge_restore", dump).getExitCode()).as("pg_restore").isZero();
+            String restored = DATABASE.getJdbcUrl().replace("/app", "/knowledge_restore");
+            owner.setUrl(restored);
+            try (var app = knowledgeRuntime(restored, restoredFiles, endpoint)) {
+                tests.checkRecovery(app, password, restoredFiles);
+            }
+        }
+        credentials.check(output.getAll());
+        KnowledgeChecks.checkLogs(output.getAll());
+    }
+
+    private static ConfigurableApplicationContext knowledgeRuntime(String url, Path files, KnowledgeTestEndpoint endpoint) {
+        return SpringApplication.run(Application.class, "--server.port=0", "--spring.datasource.url=" + url,
+                "--spring.datasource.username=app_runtime", "--spring.datasource.password=" + RUNTIME_PASSWORD,
+                "--platform.files.root=" + files, "--platform.model.allowed-urls=" + endpoint.baseUrl(),
+                "--platform.model.allow-loopback=true", "--platform.conversation.heartbeat=100ms");
     }
 
     private static UUID register(AccountBrowser admin, UUID provider, String kind) throws Exception {

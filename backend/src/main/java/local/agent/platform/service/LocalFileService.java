@@ -36,7 +36,8 @@ class LocalFileService implements FileStorage {
         return id;
     }
 
-    void writeNew(UUID id, InputStream content) throws IOException {
+    @Override
+    public void writeNew(UUID id, InputStream content) throws IOException {
         Files.createDirectories(root);
         Path target = resolve(id);
         // Only the writer that created this staging file may remove it on failure.

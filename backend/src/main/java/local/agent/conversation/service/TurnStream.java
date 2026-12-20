@@ -1,6 +1,7 @@
 package local.agent.conversation.service;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Flow;
@@ -8,12 +9,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 
 import local.agent.agent.api.AgentGateway;
+import local.agent.conversation.service.ConversationService.Source;
 
 /** One MVC writer, one outstanding request for data. Never do I/O while holding the monitor. */
 public final class TurnStream implements Flow.Subscriber<AgentGateway.Chunk> {
     public record Start(UUID turnId, long turnNo, UUID clientRequestId) {}
     public record Delta(String text) {}
-    public record Done(String status) {}
+    public record Done(String status, List<Source> sources) {}
+    record Reply(String text, List<Source> sources) {}
     public record Error(String status, int code, String message, boolean remoteUnknown) {}
 
     public interface Output {
@@ -25,12 +28,13 @@ public final class TurnStream implements Flow.Subscriber<AgentGateway.Chunk> {
     private final ConversationSettings settings;
     private final long deadline;
     private final Flow.Publisher<AgentGateway.Chunk> source;
-    private final BiConsumer<String, ConversationException> save;
+    private final BiConsumer<Reply, ConversationException> save;
     private final Runnable release;
     private final StringBuilder reply = new StringBuilder();
     private Flow.Subscription subscription;
     private String pending;
     private boolean finalChunk;
+    private List<Source> sources = List.of();
     private boolean ended;
     private ConversationException failure;
     private boolean settled;
@@ -40,7 +44,7 @@ public final class TurnStream implements Flow.Subscriber<AgentGateway.Chunk> {
     private long writeDeadline;
 
     TurnStream(Start start, ConversationSettings settings, long started, Flow.Publisher<AgentGateway.Chunk> source,
-            BiConsumer<String, ConversationException> save, Runnable release) {
+            BiConsumer<Reply, ConversationException> save, Runnable release) {
         this.start = start;
         this.settings = settings;
         this.deadline = started + settings.total().toNanos();
@@ -75,6 +79,8 @@ public final class TurnStream implements Flow.Subscriber<AgentGateway.Chunk> {
         }
         if (chunk.finished()) {
             finalChunk = true;
+            sources = chunk.sources().stream()
+                    .map(s -> new Source(s.number(), s.documentName(), s.chunkNo())).toList();
             return;
         }
         var text = chunk.text();
@@ -156,7 +162,7 @@ public final class TurnStream implements Flow.Subscriber<AgentGateway.Chunk> {
 
     private void terminal(Output output, ConversationException problem) {
         try {
-            if (problem == null) write(output, "done", new Done("SUCCEEDED"));
+            if (problem == null) write(output, "done", new Done("SUCCEEDED", sources));
             else write(output, "error", new Error(problem.outcome(), problem.code(),
                     problem.getMessage(), problem.remoteUnknown()));
         } catch (IOException ignored) {
@@ -196,7 +202,7 @@ public final class TurnStream implements Flow.Subscriber<AgentGateway.Chunk> {
             try {
                 if (problem != null && sub != null) sub.cancel();
             } finally {
-                save.accept(text, problem);
+                save.accept(new Reply(text, problem == null ? sources : List.of()), problem);
             }
         }, Thread::startVirtualThread).join();
         return true;

@@ -46,11 +46,11 @@ public interface TurnRepository extends Repository<ConversationTurn, UUID> {
     @Modifying
     @Query("""
             update ConversationTurn t set t.assistantText = :text, t.status = :status, t.errorCode = :code,
-                t.remoteUnknown = :unknown, t.finishedAt = :ended, t.durationMs = :millis
+                t.remoteUnknown = :unknown, t.finishedAt = :ended, t.durationMs = :millis, t.sources = :sources
             where t.id = :id and t.conversationId = :session and t.status = 'RUNNING'
             """)
     int finish(UUID session, UUID id, String text, String status, Integer code, boolean unknown,
-            Instant ended, long millis);
+            Instant ended, long millis, String sources);
 
     @Modifying
     @Query("""

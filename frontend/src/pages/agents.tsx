@@ -1,6 +1,7 @@
 import { Alert, Button, Input, Modal, Pagination, Spin } from 'antd';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { type Agent, type AgentDetail, listAgents, loadAgent, saveAgent, toggleAgent } from '../agent';
+import { type KnowledgeBase, listBases } from '../knowledge';
 import { listModels, listProviders, type Page, type Provider } from '../model';
 import { errorMessage, needsSessionCheck } from '../platform';
 import Choice from './choice';
@@ -14,6 +15,8 @@ function AgentDialog({ dialog, token, onSessionChange, close }: Props & {
   const [detail, setDetail] = useState<AgentDetail>();
   const [provider, setProvider] = useState<Provider>();
   const [model, setModel] = useState<{ id: string; name: string }>();
+  const [binding, setBinding] = useState<KnowledgeBase | null>();
+  const [original, setOriginal] = useState<KnowledgeBase>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const editing = dialog.action === 'edit';
@@ -42,10 +45,19 @@ function AgentDialog({ dialog, token, onSessionChange, close }: Props & {
     return { ...data, list };
   }, [provider]);
 
+  const bases = useCallback(async (page: number, signal: AbortSignal) => {
+    const data = await listBases(page, signal);
+    const current = data.list.find(base => base.id === detail?.knowledgeBaseId);
+    if (current && !signal.aborted) setOriginal(current);
+    const list = data.list.filter(base => base.enabled && base.state === 'READY');
+    return { ...data, list };
+  }, [detail?.knowledgeBaseId]);
+
+  const needsRebind = binding === undefined && original && original.spaceId !== detail?.knowledgeSpaceId;
   const modelId = provider ? model?.id : detail?.modelId;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || needsRebind) return;
     setError('');
     setBusy(true);
     try {
@@ -54,7 +66,7 @@ function AgentDialog({ dialog, token, onSessionChange, close }: Props & {
         close(`已${action} ${status.name}。`);
       } else if (modelId) {
         const fields = new FormData(event.currentTarget);
-        await saveAgent(token, String(fields.get('name')), modelId, String(fields.get('systemPrompt')), detail);
+        await saveAgent(token, String(fields.get('name')), modelId, String(fields.get('systemPrompt')), detail, binding);
         close('Agent 已保存。');
       }
     } catch (reason) {
@@ -87,20 +99,36 @@ function AgentDialog({ dialog, token, onSessionChange, close }: Props & {
                 placeholder="请选择聊天模型" empty="本页暂无可用的聊天模型" onSessionChange={onSessionChange}
                 choose={setModel} />
             ) : detail && <p className="intro">当前模型 ID 为 {detail.modelId}</p>}
+            <Choice name="knowledgeBaseId" label="团队知识库（可选）" load={bases} selected={binding ?? undefined}
+              placeholder={needsRebind ? '知识库已重建，请重新选择'
+                : detail?.knowledgeBaseId && binding !== null ? '保留原绑定' : '不使用知识库'}
+              optional empty="本页暂无可用知识库" onSessionChange={onSessionChange} choose={setBinding} />
+            {detail?.knowledgeBaseId && !binding && (
+              <p className="intro">
+                {binding === null ? '保存后解除绑定。'
+                  : original ? <>原绑定为 <bdi>{original.name}</bdi>。</> : <>原知识库 ID 为 {detail.knowledgeBaseId}。</>}
+                <Button type="link" size="small" onClick={() => setBinding(binding === null ? undefined : null)}>
+                  {binding === null ? '保留原绑定' : '解除绑定'}
+                </Button>
+              </p>
+            )}
+            {(binding || (binding === undefined && detail?.knowledgeBaseId)) && (
+              <p className="intro">所有成员都能通过此 Agent 使用资料。问题将发送至向量服务，匹配片段将发送至聊天服务。</p>
+            )}
             <div className="field">
               <label htmlFor="systemPrompt">系统提示词</label>
               <Input.TextArea id="systemPrompt" name="systemPrompt" rows={5} required spellCheck={false}
                 defaultValue={detail?.systemPrompt} placeholder="说明 Agent 的任务和回答要求" />
               <small>模型可能复述提示词，请勿填写密钥或私人信息。</small>
             </div>
-            {editing && <p className="intro">更换模型或修改系统提示词后，原有会话将变为只读。</p>}
+            {editing && <p className="intro">更换模型、修改系统提示词或知识库绑定后，原有会话将变为只读。</p>}
           </>
         )}
         {error && <Alert role="alert" showIcon type="error" title={error} />}
         <div className="actions">
           <Button disabled={busy} onClick={() => close()}>取消</Button>
           <Button type="primary" htmlType="submit" danger={status?.enabled} loading={busy}
-            disabled={!status && !modelId}>{status ? `确认${action}` : '保存 Agent'}</Button>
+            disabled={(!status && !modelId) || needsRebind}>{status ? `确认${action}` : '保存 Agent'}</Button>
         </div>
       </form>
     </Modal>
@@ -139,7 +167,7 @@ export default function Agents({ token, onSessionChange }: Props) {
       <div className="heading">
         <div>
           <h1>Agent 管理</h1>
-          <p>为团队配置聊天模型和系统提示词。</p>
+          <p>为团队配置聊天模型、知识库和系统提示词。</p>
         </div>
         <Button type="primary" onClick={() => setDialog({ action: 'create' })}>创建 Agent</Button>
       </div>

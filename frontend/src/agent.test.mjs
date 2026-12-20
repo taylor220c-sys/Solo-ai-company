@@ -54,3 +54,23 @@ test('空白和无效配置不提交', t => {
   }
   assert.equal(request.mock.callCount(), 0);
 });
+
+test('绑定必须同时提交库和空间，编辑省略时保留，显式空值才解除', async t => {
+  const existing = { ...detail, knowledgeBaseId: 'k1', knowledgeSpaceId: 's1' };
+  const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ code: 200, data: existing }));
+  assert.deepEqual(await loadAgent('a1', signal), existing);
+  const save = (current, binding) => saveAgent('token', agent.name, agent.modelId, detail.systemPrompt, current, binding);
+  await save(undefined, { id: 'k1', spaceId: 's1', name: '不发送', version: 1 });
+  await save(existing);
+  await save(existing, { id: 'k1', spaceId: 's2' });
+  await save(existing, null);
+  assert.throws(() => save(existing, { id: 'k1' }), { code: 7005 });
+  assert.throws(() => save(existing, { spaceId: 's2' }), { code: 7005 });
+  const data = { name: agent.name, modelId: agent.modelId, systemPrompt: detail.systemPrompt };
+  assert.deepEqual(mock.mock.calls.slice(1).map(call => JSON.parse(call.arguments[1].body)), [
+    { ...data, knowledgeBaseId: 'k1', knowledgeSpaceId: 's1' },
+    { ...data, version: 5 },
+    { ...data, version: 5, knowledgeBaseId: 'k1', knowledgeSpaceId: 's2' },
+    { ...data, version: 5, knowledgeBaseId: null, knowledgeSpaceId: null },
+  ]);
+});

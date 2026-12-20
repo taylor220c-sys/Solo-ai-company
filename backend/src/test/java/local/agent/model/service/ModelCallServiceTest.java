@@ -44,6 +44,7 @@ class ModelCallServiceTest {
     private final List<String> states = new CopyOnWriteArrayList<>();
     private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final CountDownLatch release = new CountDownLatch(1);
+    private final CountDownLatch vectorReceived = new CountDownLatch(1);
     private HttpServer server;
     private ModelCallService service;
     private volatile String scenario;
@@ -57,6 +58,11 @@ class ModelCallServiceTest {
             try (exchange) {
                 exchange.getRequestBody().readAllBytes();
                 String path = exchange.getRequestURI().getPath();
+                if (path.startsWith("/vector/")) {
+                    vectorReceived.countDown();
+                    release.await(10, TimeUnit.SECONDS);
+                    return;
+                }
                 if (path.startsWith("/slow/")) {
                     exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
                     exchange.sendResponseHeaders(200, 0);
@@ -174,6 +180,30 @@ class ModelCallServiceTest {
     }
 
     private double active() { return registry.get("model.calls.active").gauge().value(); }
+
+    @Test
+    void embeddingCancellationStopsTransportAndReleasesCapacityWithoutRetry() throws Exception {
+        scenario = "vector";
+        var before = service.prepareEmbedding(model, List.of("x"), BUDGET);
+        before.cancel();
+        assertThrows(java.util.concurrent.CancellationException.class, before::execute);
+        assertThrows(IllegalStateException.class, before::execute);
+        assertThat(calls.get()).isZero();
+        var call = service.prepareEmbedding(model, List.of("y"), BUDGET);
+        var caught = new AtomicReference<Throwable>();
+        Thread worker = Thread.startVirtualThread(() -> {
+            try { call.execute(); } catch (RuntimeException error) { caught.set(error); }
+        });
+        assertThat(vectorReceived.await(8, TimeUnit.SECONDS)).isTrue();
+        assertThat(service.checkEmbeddingModel(model).available()).isFalse();
+        call.cancel();
+        assertThat(worker.join(Duration.ofSeconds(5))).isTrue();
+        assertThat(caught.get()).isInstanceOf(java.util.concurrent.CancellationException.class);
+        assertThat(service.checkEmbeddingModel(model).available()).isTrue();
+        assertThat(states).containsExactly("CANCELLED");
+        assertThat(calls.get()).isOne();
+        assertThat(active()).isZero();
+    }
 
     private class Records implements ModelCallRepository {
         public void start(UUID id, UUID requestId, short attempt, UUID owner, UUID modelId,

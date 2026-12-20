@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import local.agent.agent.api.AgentGateway.Chunk;
+import local.agent.agent.api.AgentGateway.Source;
 import local.agent.agent.api.AgentException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -27,6 +28,8 @@ class TurnStreamTest implements TurnStream.Output {
     private final CountDownLatch committed = new CountDownLatch(1);
     private volatile int code;
     private volatile String reply;
+    private volatile List<ConversationService.Source> savedSources;
+    private TurnStream.Done done;
     private volatile Thread savingThread;
     private volatile Thread cancellingThread;
     private int demand;
@@ -45,9 +48,10 @@ class TurnStreamTest implements TurnStream.Output {
                 cancellingThread = Thread.currentThread();
                 cancelled.incrementAndGet();
             }
-        }), (text, failure) -> {
+        }), (answer, failure) -> {
             savingThread = Thread.currentThread();
-            reply = text;
+            reply = answer.text();
+            savedSources = answer.sources();
             code = failure == null ? 200 : failure.code();
             saved.incrementAndGet();
             committed.countDown();
@@ -57,6 +61,7 @@ class TurnStreamTest implements TurnStream.Output {
     @Override
     public void event(String name, Object data) {
         if ("done".equals(name) || "error".equals(name)) assertThat(saved).hasValue(1);
+        if (data instanceof TurnStream.Done success) done = success;
         events.add(name);
     }
 
@@ -75,11 +80,45 @@ class TurnStreamTest implements TurnStream.Output {
         });
         turn.writeTo(this);
         assertThat(reply).isEqualTo("你好🌏");
+        assertThat(done.sources()).isEmpty();
+        assertThat(savedSources).isEmpty();
         assertThat(demand).isEqualTo(2);
         assertThat(events).containsExactly("start", "delta", "done");
         assertThat(code).isEqualTo(200);
         assertThat(cancelled).hasValue(0);
         assertThat(releases).hasValue(1);
+    }
+
+    @Test
+    void successfulTurnSavesOnlyFinalMetadataAndSendsItWithDone() {
+        var turn = stream(3000, 2000, sub -> {
+            if (demand == 1) sub.onNext(new Chunk("答", false));
+            else {
+                sub.onNext(new Chunk("", true, List.of(new Source(1, "服务.md", 9), new Source(2, "工具.txt", 4))));
+                sub.onComplete();
+            }
+        });
+        turn.writeTo(this);
+        assertThat(events).containsExactly("start", "delta", "done");
+        assertThat(savedSources).containsExactly(new ConversationService.Source(1, "服务.md", 9),
+                new ConversationService.Source(2, "工具.txt", 4));
+        assertThat(done.sources()).isEqualTo(savedSources);
+    }
+
+    @Test
+    void failedCompletionCannotPersistSourcesOrEmitDone() {
+        var turn = stream(3000, 2000, sub -> {
+            if (demand == 1) sub.onNext(new Chunk("部分", false));
+            else {
+                sub.onNext(new Chunk("", true, List.of(new Source(1, "服务.md", 9))));
+                sub.onError(new AgentException(1099));
+            }
+        });
+        turn.writeTo(this);
+        assertThat(events).containsExactly("start", "delta", "error");
+        assertThat(reply).isEqualTo("部分");
+        assertThat(savedSources).isEmpty();
+        assertThat(done).isNull();
     }
 
     @Test

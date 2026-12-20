@@ -47,6 +47,14 @@ class SecurityConfiguration {
     private static final RequestMatcher LOGIN_POST = pathPattern(POST, LOGIN);
     private static final RequestMatcher TOKEN = pathPattern(GET, "/api/v1/csrf-tokens/current");
     private static final RequestMatcher MANAGE = new OrRequestMatcher(
+            pathPattern(GET, "/api/v1/knowledge-bases"), pathPattern(POST, "/api/v1/knowledge-bases"),
+            pathPattern(PUT, "/api/v1/knowledge-bases/{id}/status"),
+            pathPattern(POST, "/api/v1/knowledge-bases/{id}/rebuild"),
+            pathPattern(GET, "/api/v1/knowledge-bases/{id}/documents"),
+            pathPattern(POST, "/api/v1/knowledge-bases/{id}/documents"),
+            pathPattern(POST, "/api/v1/knowledge-bases/{id}/documents/{docId}/retry"),
+            pathPattern(DELETE, "/api/v1/knowledge-bases/{id}/documents/{docId}"),
+            pathPattern(GET, "/api/v1/knowledge-bases/{id}/tasks"),
             pathPattern(GET, "/api/v1/agents"), pathPattern(POST, "/api/v1/agents"),
             pathPattern(GET, "/api/v1/agents/{id}"), pathPattern(PUT, "/api/v1/agents/{id}"),
             pathPattern(PUT, "/api/v1/agents/{id}/status"),

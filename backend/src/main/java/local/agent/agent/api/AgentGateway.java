@@ -8,7 +8,10 @@ import java.util.concurrent.Flow;
 public interface AgentGateway {
     record Option(UUID id, String name, long revision) {}
     record Pair(String userText, String assistantText) {}
-    record Chunk(String text, boolean finished) {}
+    record Source(int number, String documentName, int chunkNo) {}
+    record Chunk(String text, boolean finished, List<Source> sources) {
+        public Chunk(String text, boolean finished) { this(text, finished, List.of()); }
+    }
 
     Option check(UUID agentId, long revision);
 

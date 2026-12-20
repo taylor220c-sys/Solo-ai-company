@@ -126,3 +126,35 @@ test('新会话只提交 Agent ID 与内容版本，读取历史按游标分页'
     '/api/v1/conversations', '/api/v1/conversations?limit=20', `${path}?limit=20&cursor=a%2Bb%3D`,
   ]);
 });
+
+test('只按完成事件和本人历史中的真实顺序显示出处，断线核对保留出处', async t => {
+  const sources = [
+    { number: 1, documentName: '<em>资料</em>.md', chunkNo: 9 },
+    { number: 2, documentName: '中文🌏.txt', chunkNo: 1 },
+  ];
+  const success = { ...turn, status: 'SUCCEEDED', errorCode: null, remoteUnknown: false, sources };
+  const history = { list: [success], hasMore: false, nextCursor: null };
+  const replies = [
+    stream(first + delta + frame('done', { status: 'SUCCEEDED', sources }), 1),
+    Response.json({ code: 200, data: history }),
+    stream(first + delta, 7), Response.json({ code: 200, data: success }),
+    Response.json({ code: 200, data: { ...history, list: [{ ...turn, sources }] } }),
+  ];
+  const mock = t.mock.method(globalThis, 'fetch', async () => replies.shift());
+  assert.deepEqual(await send(), success);
+  assert.deepEqual(await listTurns('c1', null, page), history);
+  assert.deepEqual(await send(), success);
+  await assert.rejects(listTurns('c1', null, page), { code: 1099 });
+  assert.equal(mock.mock.callCount(), 5);
+});
+
+test('无命中与普通回复分开呈现，忽略错误中的伪造出处，不重复提交', async t => {
+  const error = { status: 'FAILED', code: 7008, remoteUnknown: false, sources: [{ number: 1 }] };
+  const mock = t.mock.method(globalThis, 'fetch', async () => stream(first + frame('error', error), 7));
+  const result = await send();
+  assert.equal(result.status, 'FAILED');
+  assert.equal(result.errorCode, 7008);
+  assert.equal(result.assistantText, null);
+  assert.equal(result.sources, undefined);
+  assert.equal(mock.mock.callCount(), 1);
+});

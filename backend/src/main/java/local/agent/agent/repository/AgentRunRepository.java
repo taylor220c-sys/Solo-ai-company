@@ -11,10 +11,12 @@ import org.springframework.data.repository.Repository;
 public interface AgentRunRepository extends Repository<AgentRun, UUID> {
     @Modifying
     @Query(value = """
-            insert into agent_run (id, agent_id, owner_id, revision, model_id, system_prompt)
-            values (:id, :agentId, :ownerId, :revision, :modelId, :prompt)
+            insert into agent_run (id, agent_id, owner_id, revision, model_id, system_prompt,
+                knowledge_base_id, knowledge_space_id)
+            values (:id, :agentId, :ownerId, :revision, :modelId, :prompt, :baseId, :spaceId)
             """, nativeQuery = true)
-    void start(UUID id, UUID agentId, UUID ownerId, long revision, UUID modelId, String prompt);
+    void start(UUID id, UUID agentId, UUID ownerId, long revision, UUID modelId, String prompt,
+            UUID baseId, UUID spaceId);
 
     @Modifying
     @Query("""

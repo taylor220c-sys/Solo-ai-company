@@ -9,5 +9,7 @@ public interface FileStorage {
 
     UUID store(InputStream content) throws IOException;
 
+    void writeNew(UUID id, InputStream content) throws IOException;
+
     InputStream open(UUID fileId) throws IOException;
 }

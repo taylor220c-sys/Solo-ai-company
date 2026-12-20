@@ -101,6 +101,23 @@ final class AccountBrowser {
         return request("PUT", path, JSON.writeValueAsString(body));
     }
 
+    Reply delete(String path) throws Exception {
+        return request("DELETE", path, null);
+    }
+
+    Reply upload(String path, long version, String name, byte[] bytes) throws IOException, InterruptedException {
+        String boundary = UUID.randomUUID().toString();
+        String header = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"version\"\r\n\r\n"
+                + version + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                + name + "\"\r\nContent-Type: application/octet-stream\r\n\r\n";
+        var request = builder("POST", path)
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.concat(HttpRequest.BodyPublishers.ofString(header),
+                        HttpRequest.BodyPublishers.ofByteArray(bytes),
+                        HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"))).build();
+        return send(request, path);
+    }
+
     Reply status(String id, Object enabled) throws Exception {
         return request("PUT", "/users/" + id + "/status", JSON.writeValueAsString(Map.of("enabled", enabled)));
     }
@@ -124,10 +141,15 @@ final class AccountBrowser {
         }
     }
 
-    private HttpRequest build(String method, String path, String body) {
+    private HttpRequest.Builder builder(String method, String path) {
         var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(20));
         if (cookie != null) request.header("Cookie", cookie);
         if (csrf != null && !method.equals("GET")) request.header("X-CSRF-TOKEN", csrf);
+        return request;
+    }
+
+    private HttpRequest build(String method, String path, String body) {
+        var request = builder(method, path);
         if (body != null) request.header("Content-Type", path.equals("/sessions")
                 ? "application/x-www-form-urlencoded" : "application/json");
         var publisher = body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body);
@@ -135,7 +157,11 @@ final class AccountBrowser {
     }
 
     private Reply request(String method, String path, String body) throws IOException, InterruptedException {
-        var response = http.send(build(method, path, body), HttpResponse.BodyHandlers.ofString());
+        return send(build(method, path, body), path);
+    }
+
+    private Reply send(HttpRequest request, String path) throws IOException, InterruptedException {
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
         for (String header : response.headers().allValues("Set-Cookie")) {
             if (header.startsWith("JSESSIONID=")) {
                 cookie = header.split(";", 2)[0];
@@ -152,7 +178,7 @@ final class AccountBrowser {
         assertThat(response.headers().firstValue("Content-Type").orElse("")).startsWith("application/json");
         var result = JSON.readTree(response.body());
         assertThat(result.propertyNames()).containsExactlyInAnyOrder("code", "message", "data");
-        return new Reply(method + " " + path, response.statusCode(), result);
+        return new Reply(request.method() + " " + path, response.statusCode(), result);
     }
 
     record Reply(String operation, int status, JsonNode result) {

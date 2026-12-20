@@ -15,7 +15,7 @@ public final class AgentException extends RuntimeException {
             case 3002 -> "Agent 名称已存在";
             case 3003 -> "配置已变更，请刷新后重试";
             case 3004 -> "Agent 或聊天模型不可用";
-            case 3005 -> "模型或系统提示词已改变，请新建会话";
+            case 3005 -> "模型、系统提示词或知识库绑定已改变，请新建会话";
             case 3006 -> "供应商临时限流";
             case 3007 -> "模型凭据不可用，请联系部署者";
             case 3008 -> "供应商认证或权限检查失败";
@@ -26,6 +26,11 @@ public final class AgentException extends RuntimeException {
             case 4004 -> "并发已满，请稍后重试";
             case 4005 -> "生成超时，请先核对记录";
             case 4008 -> "请求体过大";
+            case 7005 -> "知识库已变更，请刷新并检查绑定";
+            case 7007 -> "知识库或向量模型不可用";
+            case 7008 -> "未找到可用资料";
+            case 7009 -> "知识库繁忙，请稍后重试";
+            case 7011 -> "向量数据无效或维度不一致";
             default -> throw new IllegalArgumentException("Unknown agent error code");
         });
         this.code = code;
@@ -39,9 +44,9 @@ public final class AgentException extends RuntimeException {
             case 1002 -> 401;
             case 1004, 1005 -> 403;
             case 3001 -> 404;
-            case 3002, 3003, 3004, 3005 -> 409;
+            case 3002, 3003, 3004, 3005, 7005, 7007 -> 409;
             case 4008 -> 413;
-            case 3006, 4004 -> 429;
+            case 3006, 4004, 7009 -> 429;
             case 1099 -> 500;
             case 3007 -> 503;
             case 4005 -> 504;

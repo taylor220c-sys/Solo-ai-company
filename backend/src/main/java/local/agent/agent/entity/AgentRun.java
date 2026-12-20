@@ -16,6 +16,8 @@ public class AgentRun {
     private long revision;
     private UUID modelId;
     private String systemPrompt;
+    private UUID knowledgeBaseId;
+    private UUID knowledgeSpaceId;
     private String status;
     private boolean remoteUnknown;
     private Instant createdAt;

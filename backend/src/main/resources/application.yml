@@ -1,4 +1,9 @@
 spring:
+  servlet:
+    multipart:
+      resolve-lazily: true
+      max-file-size: ${platform.knowledge.max-file-bytes}B
+      max-request-size: 2MB
   mvc:
     async:
       request-timeout: 210s
@@ -24,6 +29,21 @@ server:
     max-http-form-post-size: 16KB
 
 platform:
+  knowledge:
+    max-body-bytes: 16384
+    max-file-bytes: 1048576
+    max-chunks: 512
+    split-chars: 800
+    lookback: 200
+    batch-size: 16
+    capacity: 100
+    workers: 1
+    capacity-poll: 250ms
+    import-timeout: 15m
+    rebuild-timeout: 6h
+    cleanup-batch: 500
+    top-k: 4
+    min-score: 0.0
   agent:
     max-prompt-characters: 4096
     max-body-bytes: 65536

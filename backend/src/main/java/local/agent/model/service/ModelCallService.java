@@ -112,6 +112,19 @@ public class ModelCallService implements ModelGateway {
 
     @Override
     public Vectors embed(UUID id, List<String> texts, Duration remaining) {
+        return prepareEmbedding(id, texts, remaining).execute();
+    }
+
+    @Override
+    public EmbeddingLimits checkEmbeddingModel(UUID id) {
+        var owner = authorized(false);
+        var target = target(id, "EMBEDDING");
+        return new EmbeddingLimits(settings.maxItems(), settings.maxCharacters(),
+                limits.available(target.providerId(), owner));
+    }
+
+    @Override
+    public EmbeddingCall prepareEmbedding(UUID id, List<String> texts, Duration remaining) {
         long deadline = deadline(remaining);
         var owner = authorized(false);
         if (texts == null || texts.isEmpty() || texts.size() > settings.maxItems()
@@ -119,8 +132,23 @@ public class ModelCallService implements ModelGateway {
                 || texts.stream().mapToLong(String::length).sum() > settings.maxCharacters()) {
             throw new ModelException(2000);
         }
-        var result = invoke(id, owner, target(id, "EMBEDDING"), null, List.copyOf(texts), null, deadline);
-        return new Vectors(result.output().vectors(), result.usage());
+        var input = List.copyOf(texts);
+        class Embedding extends CallControl implements EmbeddingCall {
+            private boolean started;
+
+            @Override
+            public Vectors execute() {
+                synchronized (this) {
+                    if (started) throw new IllegalStateException("Embedding call already started");
+                    started = true;
+                }
+                if (cancelled()) throw new CancellationException();
+                if (!owner.equals(authorized(false))) throw new ModelException(1004);
+                var result = invoke(id, owner, target(id, "EMBEDDING"), null, input, this, deadline);
+                return new Vectors(result.output().vectors(), result.usage());
+            }
+        }
+        return new Embedding();
     }
 
     private List<Message> checkMessages(List<Message> messages) {
@@ -148,14 +176,14 @@ public class ModelCallService implements ModelGateway {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Model calls must run outside a transaction");
         }
-        var actor = current.current();
+        var actor = current.active().orElseThrow(() -> new ModelException(1002));
         if (actor.mustChangePassword()) throw new ModelException(1005);
         if (admin && !actor.role().equals("ADMIN")) throw new ModelException(1004);
         return actor.id();
     }
 
     private Completed invoke(UUID modelId, UUID owner, Target target, List<Message> messages,
-            List<String> texts, ModelStream stream, long deadline) {
+            List<String> texts, CallControl control, long deadline) {
         UUID request = UUID.randomUUID();
         for (short attempt = 1; ; attempt++) {
             if (attempt > 1) {
@@ -165,15 +193,21 @@ public class ModelCallService implements ModelGateway {
                     throw new ModelException(2003);
                 }
             }
-            if (cancelled(stream)) throw new CancellationException();
+            if (cancelled(control)) throw new CancellationException();
             remaining(deadline);
             var record = new Attempt();
-            limits.acquire(target.providerId(), owner);
+            // Only report a capacity rejection as pre-dispatch if no request has been sent.
+            try {
+                limits.acquire(target.providerId(), owner);
+            } catch (ModelException busy) {
+                if (attempt > 1 && texts != null) throw new ModelException(2011);
+                throw busy;
+            }
             try {
                 short number = attempt;
                 transaction.executeWithoutResult(tx -> calls.start(record.id, request, number, owner, modelId,
-                        target.providerVersion(), target.version(), stream != null));
-                record.execute(target, messages, texts, stream, deadline);
+                        target.providerVersion(), target.version(), control instanceof ModelStream));
+                record.execute(target, messages, texts, control, deadline);
             } finally {
                 limits.release(target.providerId(), owner);
             }
@@ -186,7 +220,8 @@ public class ModelCallService implements ModelGateway {
             if (failure.retryAfter().compareTo(delay) > 0) delay = failure.retryAfter();
             if (delay.compareTo(remaining(deadline)) >= 0) throw new ModelException(failure.code());
             try {
-                Thread.sleep(delay);
+                if (control == null) Thread.sleep(delay);
+                else control.delay(delay);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new CancellationException();
@@ -200,7 +235,7 @@ public class ModelCallService implements ModelGateway {
         Failure failure;
         Output result;
 
-        void execute(Target target, List<Message> messages, List<String> texts, ModelStream stream, long deadline) {
+        void execute(Target target, List<Message> messages, List<String> texts, CallControl control, long deadline) {
             long start = System.nanoTime();
             String status = "FAILED";
             Integer code = null;
@@ -210,21 +245,21 @@ public class ModelCallService implements ModelGateway {
                 if (timeout.compareTo(settings.attempt()) > 0) timeout = settings.attempt();
                 try (var transport = new OpenAiTransport(target.baseUrl(), target.apiKey(), target.remoteModel(),
                         settings.connect(), settings.response(), settings.idle(), timeout, settings.maxResponseBytes())) {
-                    if (stream != null) stream.attach(transport);
+                    if (control != null) control.attach(transport);
                     if (texts != null) {
                         result = transport.embed(texts);
                     } else {
-                        result = transport.chat(messages, stream == null ? null : text -> {
+                        result = transport.chat(messages, control instanceof ModelStream stream ? text -> {
                             if (firstMs == null) firstMs = elapsed(start);
                             stream.send(new Chunk(text, false, null));
-                        });
+                        } : null);
                     }
-                    if (cancelled(stream)) throw new CancellationException();
+                    if (cancelled(control)) throw new CancellationException();
                     if (firstMs == null) firstMs = elapsed(start);
                 }
                 status = "SUCCEEDED";
             } catch (RuntimeException e) {
-                if (cancelled(stream) || e instanceof CancellationException) {
+                if (cancelled(control) || e instanceof CancellationException) {
                     status = "CANCELLED";
                     unknown = true;
                     throw new CancellationException();
@@ -268,7 +303,7 @@ public class ModelCallService implements ModelGateway {
         }
     }
 
-    private static boolean cancelled(ModelStream stream) {
+    private static boolean cancelled(CallControl stream) {
         return Thread.currentThread().isInterrupted() || stream != null && stream.cancelled();
     }
 

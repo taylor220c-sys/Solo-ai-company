@@ -15,12 +15,17 @@ class CurrentUserService implements CurrentUser {
 
     @Override
     public UserIdentity current() {
+        return active().orElseThrow(() -> new AccountException(1002));
+    }
+
+    @Override
+    public java.util.Optional<UserIdentity> active() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !auth.isAuthenticated()
                 || !(auth.getPrincipal() instanceof AccountService.Session session)
                 || !accounts.isCurrent(session)) {
-            throw new AccountException(1002);
+            return java.util.Optional.empty();
         }
-        return session.identity();
+        return java.util.Optional.of(session.identity());
     }
 }
